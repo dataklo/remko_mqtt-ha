@@ -19,13 +19,14 @@ from .const import (
     CONF_MQTT_NODE,
     DOMAIN,
 )
-from .remko_regs import WKF, WSP
+from .remko_regs import WKF, WKF_120_DUO, WSP
 
 _LOGGER = logging.getLogger(__name__)
 
 # Dropdown-Optionen für die Modellauswahl
 MODEL_OPTIONS = [
     selector.SelectOptionDict(value=WKF, label="WKF Serie"),
+    selector.SelectOptionDict(value=WKF_120_DUO, label="WKF 120 Duo"),
     selector.SelectOptionDict(value=WSP, label="WSP Serie"),
 ]
 

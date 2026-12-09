@@ -2,6 +2,7 @@
 
 # Model definitions
 WKF = "wkf"
+WKF_120_DUO = "wkf_120_duo"
 WSP = "wsp"
 ALL = {WKF, WSP}
 
@@ -154,6 +155,9 @@ REMKO_REGISTERS = [
 
 def get_remko_regs(selected_model: str = WKF) -> dict:
     """Return register map for the selected heat pump model."""
+    if selected_model == WKF_120_DUO:
+        selected_model = WKF
+
     regs = {}
     for key, reg_data, supported_models in REMKO_REGISTERS:
         if selected_model in supported_models:

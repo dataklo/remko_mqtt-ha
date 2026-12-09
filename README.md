@@ -1,9 +1,11 @@
-# Home Assistant Remko-MQTT Integration
+# Home Assistant Remko-MQTT Integration (dataklo)
+
+Fork maintained by dataklo, based on [Altrec/remko_mqtt-ha](https://github.com/Altrec/remko_mqtt-ha).
 
 ![python badge](https://img.shields.io/badge/Made%20with-Python-limegreen)
-![HassFest tests](https://github.com/Altrec/remko_mqtt-ha/workflows/Validate%20with%20hassfest/badge.svg)
-![github contributors](https://img.shields.io/github/contributors/Altrec/remko_mqtt-ha)
-![last commit](https://img.shields.io/github/last-commit/Altrec/remko_mqtt-ha)
+![HassFest tests](https://github.com/dataklo/remko_mqtt-ha/workflows/Validate%20with%20hassfest/badge.svg)
+![github contributors](https://img.shields.io/github/contributors/dataklo/remko_mqtt-ha)
+![last commit](https://img.shields.io/github/last-commit/dataklo/remko_mqtt-ha)
 
 This integration allows you to control and monitor your Remko heatpump from Home Assistant. 
 
@@ -31,12 +33,12 @@ bridge_protocol_version mqttv311
 ```
 
 # Steps to install
-The integration can be installed via [HACS](https://hacs.xyz/), or by manually copying the [`remko_mqtt`](https://github.com/Altrec/remko_mqtt-ha/tree/master/custom_components/) directory to Home Assistant's `config/custom_components/` directory.
+The integration can be installed via [HACS](https://hacs.xyz/), or by manually copying the [`remko_mqtt`](https://github.com/dataklo/remko_mqtt-ha/tree/master/custom_components/) directory to Home Assistant's `config/custom_components/` directory.
 
-There's a [`custom card`](https://github.com/Altrec/remko_mqtt-ha/blob/master/remko_timeprogram_card.js) available to edit the heatpump's time programs (dhw and hc) which has to be added manually.
+There's a [`custom card`](https://github.com/dataklo/remko_mqtt-ha/blob/master/remko_timeprogram_card.js) available to edit the heatpump's time programs (dhw and hc) which has to be added manually.
 
 # Configuration
-This integration can be configured through the Home Assistant UI. From the Devices & Services page click 'Add Integration' and search for 'Remko MQTT'.
+This integration can be configured through the Home Assistant UI. From the Devices & Services page click 'Add Integration' and search for 'Remko MQTT Integration (dataklo)'. Select **WKF 120 Duo** for that model. It uses the WKF register map.
 
 _The heatpump sends a message every second. To reduce log entries you can skip messages with the 'Skipped MQTT messages' config option._
 
@@ -46,7 +48,7 @@ Make sure you see proper mqtt messages from the heatpump in a MQTT-Explorer befo
 Debug messages are not yet fully implemented.
 
 # Available data
-The data available is listed in [REGISTERS.md](https://github.com/Altrec/remko_mqtt-ha/blob/master/REGISTERS.md)
+The data available is listed in [REGISTERS.md](https://github.com/dataklo/remko_mqtt-ha/blob/master/REGISTERS.md)
 
 # Features and Limitations
 - Currently, provides all data from the heatpump in the form of sensors and binary sensors
@@ -54,8 +56,8 @@ The data available is listed in [REGISTERS.md](https://github.com/Altrec/remko_m
 - Only works with software versions 4.26+ (earlier version are not yet tested)
 
 # Contributing
-Contributions are welcome! If you'd like to contribute, feel free to pick up anything on the current [GitHub issues](https://github.com/Altrec/remko_mqtt-ha/issues) list!
-The naming, translation and grouping of registers can be improved, your input is appreciated. Most of it is in the [remko_regs.py](https://github.com/Altrec/remko_mqtt-ha/blob/master/custom_components/remko_mqtt/remko_regs.py)  
+Contributions are welcome! If you'd like to contribute, feel free to pick up anything on the current [GitHub issues](https://github.com/dataklo/remko_mqtt-ha/issues) list!
+The naming, translation and grouping of registers can be improved, your input is appreciated. Most of it is in the [remko_regs.py](https://github.com/dataklo/remko_mqtt-ha/blob/master/custom_components/remko_mqtt/remko_regs.py)
 
 All help improving the integration is appreciated!
 
