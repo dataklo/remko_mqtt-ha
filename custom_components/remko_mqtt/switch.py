@@ -53,7 +53,7 @@ async def async_setup_entry(
         if reg_name in remko_reg_translation:
             try:
                 friendly_name = remko_reg_translation[reg_name][heatpump.langid]
-            except IndexError, KeyError:
+            except (IndexError, KeyError):
                 _LOGGER.warning(
                     "Could not get translation for %s at language index %s",
                     reg_name,
@@ -182,7 +182,7 @@ class HeatPumpSwitch(SwitchEntity):
         """Convert register value to boolean state."""
         try:
             return int(value) > 0
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             _LOGGER.debug(
                 "Could not convert register value for %s to bool: %s",
                 self._reg_name,
