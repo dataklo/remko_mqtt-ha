@@ -377,3 +377,142 @@ WKF_120_DUO_SENSOR_NAMES = {
     "hp_return_temp": ["I/O 1 · S15 · Return temperature", "I/O 1 · S15 · Rücklauftemperatur"],
     "heating_flow_rate": ["I/O 1 · S24 · Actual flow rate", "I/O 1 · S24 · Ist-Volumenstrom"],
 }
+
+# Register pairs shown on the WKF 120 Duo's WP 1 and WP 2 diagnostic pages.
+# Each row contains the name, two register IDs, type, unit, scaling and labels.
+_DUO_DIAGNOSTICS = (
+    ("state", "5049", "5734", "sensor_mode", "", 1, "Heat pump status", "Wärmepumpenstatus"),
+    (
+        "block_time", "5572", "5735", "sensor_num", "min", 1,
+        "Remaining lockout", "Verbleibende Sperrzeit",
+    ),
+    ("defrost", "5626", "5247", "binary_sensor", "", 1, "Defrost status", "Abtaustatus"),
+    (
+        "compressor_status", "5625", "5165", "binary_sensor", "", 1,
+        "Compressor status", "Kompressorstatus",
+    ),
+    ("error_status", "5002", "5177", "binary_sensor", "", 1, "Error status", "Fehlerstatus"),
+    (
+        "errorcode_outdoor", "5078", "5209", "sensor_mode", "", 1,
+        "Outdoor error code", "Fehlercode (außen)",
+    ),
+    (
+        "errorcode_indoor", "5204", "5210", "sensor_mode", "", 1,
+        "Indoor error code", "Fehlercode (innen)",
+    ),
+    (
+        "target_temp", "5003", "5567", "sensor_temp", "ºC", 0.1,
+        "Target temperature", "Zieltemperatur",
+    ),
+    ("release", "5004", "5732", "binary_sensor", "", 1, "Release signal", "Freigabesignal"),
+    (
+        "compressor_cutoff", "5005", "5731", "binary_sensor", "", 1,
+        "Compressor lockout", "Verdichtersperre",
+    ),
+    ("mode", "5006", "5733", "sensor_mode", "", 1, "Heat pump mode", "Wärmepumpenmodus"),
+    (
+        "max_frequency", "5180", "5226", "sensor_num", "%", 1,
+        "Maximum frequency", "Maximale Frequenz",
+    ),
+    (
+        "compressor_frequency", "5205", "5238", "sensor_freq", "Hz", 1,
+        "Compressor frequency", "Verdichterfrequenz",
+    ),
+    ("fan_status", "5135", "5201", "binary_sensor", "", 1, "Fan status", "Lüfterstatus"),
+    ("fan_speed", "5743", "5744", "sensor_num", "rpm", 1, "Fan speed", "Lüfterdrehzahl"),
+    (
+        "air_temp", "5145", "5206", "sensor_temp", "ºC", 0.1,
+        "Outdoor unit air temperature", "Lufttemperatur AM",
+    ),
+    (
+        "liquid_temp", "5139", "5142", "sensor_temp", "ºC", 0.1,
+        "Refrigerant temperature", "Kältemitteltemperatur",
+    ),
+    (
+        "coil_temp", "5200", "5189", "sensor_temp", "ºC", 0.1,
+        "Coil temperature", "Registertemperatur",
+    ),
+    (
+        "discharge_temp", "5146", "5188", "sensor_temp", "ºC", 0.1,
+        "Discharge temperature", "Heißgastemperatur",
+    ),
+    (
+        "reversing_valve", "5136", "5202", "binary_sensor", "", 1,
+        "Four-way valve", "Vier-Wege-Ventil",
+    ),
+    ("test_mode", "5126", "5028", "binary_sensor", "", 1, "Outdoor unit test mode", "Testmodus AM"),
+    ("current", "5138", "5235", "sensor_num", "A", 0.1, "Current draw", "Stromaufnahme"),
+    (
+        "expansion_valve_position", "5745", "5746", "sensor_num", "", 1,
+        "Expansion valve position", "Position Expansionsventil",
+    ),
+    (
+        "expansion_valve", "5615", "5101", "sensor_num", "%", 1,
+        "Expansion valve opening", "Öffnungsgrad Expansionsventil",
+    ),
+    (
+        "compressor_starts", "5822", "5825", "sensor_counter", "", 1,
+        "Compressor starts", "Kompressorstarts",
+    ),
+    (
+        "runtime_minutes", "5823", "5828", "sensor_num", "min", 1,
+        "Runtime (minutes)", "Laufzeit (Minuten)",
+    ),
+    (
+        "compressor_hours", "5824", "5843", "sensor_counter", "h", 1,
+        "Runtime (hours)", "Laufzeit (Stunden)",
+    ),
+)
+
+# Keep the keys of existing entities so they retain their registry identities.
+_duo_existing_names = {
+    data[FIELD_REGID]: name
+    for name, data, models in REMKO_REGISTERS
+    if WKF_120_DUO in models
+}
+for key, wp1, wp2, reg_type, unit, factor, english, german in _DUO_DIAGNOSTICS:
+    for pump, reg_id in enumerate((wp1, wp2), start=1):
+        name = _duo_existing_names.get(reg_id)
+        if name is None:
+            name = f"wp{pump}_{key}"
+            REMKO_REGISTERS.append(
+                (name, [reg_id, reg_type, unit, "", "", factor, True], {WKF_120_DUO})
+            )
+        WKF_120_DUO_SENSOR_NAMES[name] = [
+            f"WP {pump} · {english}",
+            f"WP {pump} · {german}",
+        ]
+
+REMKO_REGISTERS.append(
+    ("wp_max_flow_temp", ["5061", "sensor_temp", "ºC", "", "", "", True], {WKF_120_DUO})
+)
+WKF_120_DUO_SENSOR_NAMES["wp_max_flow_temp"] = [
+    "WP 1/2 · Maximum flow temperature",
+    "WP 1/2 · Maximale Vorlauftemperatur",
+]
+WKF_120_DUO_SENSOR_NAMES["liquid_temp"][0] += " S07"
+WKF_120_DUO_SENSOR_NAMES["liquid_temp"][1] += " S07"
+WKF_120_DUO_SENSOR_NAMES["wp2_liquid_temp"][0] += " S07.2"
+WKF_120_DUO_SENSOR_NAMES["wp2_liquid_temp"][1] += " S07.2"
+
+_DUO_STATUS_TEXT = {
+    0: ("Ready", "Bereit"),
+    1: ("Start delay", "Vorlaufzeit"),
+    2: ("Blocked", "Gesperrt"),
+    3: ("Lockout delay", "Sperrzeit"),
+    4: ("Locked", "Verriegelt"),
+    5: ("Disabled", "Deaktiviert"),
+}
+_DUO_MODE_TEXT = {0: ("Cooling", "Kühlen"), 1: ("Heating", "Heizen")}
+
+# Error codes on these pages are displayed as numbers.
+WKF_120_DUO_MODE_VALUES = {
+    "5049": _DUO_STATUS_TEXT,
+    "5734": _DUO_STATUS_TEXT,
+    "5006": _DUO_MODE_TEXT,
+    "5733": _DUO_MODE_TEXT,
+    "5078": {},
+    "5204": {},
+    "5209": {},
+    "5210": {},
+}

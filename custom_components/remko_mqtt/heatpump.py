@@ -23,7 +23,12 @@ from .const import (
     CONF_MQTT_NODE,
     DOMAIN,
 )
-from .remko_regs import get_remko_regs, remko_reg_translation
+from .remko_regs import (
+    WKF_120_DUO,
+    WKF_120_DUO_MODE_VALUES,
+    get_remko_regs,
+    remko_reg_translation,
+)
 from .timeprogram_converter import RemkoTimeProgramConverter
 
 _LOGGER = logging.getLogger(__name__)
@@ -221,8 +226,12 @@ class HeatPump:
                 raw = int(value, 16)
                 self._hpstate[reg_id] = (raw - 0x10000 if raw >= 0x8000 else raw) / 10.0
         elif reg_type == "sensor_mode":
-            mode = f"opmode{int(value, 16)}"
-            self._hpstate[reg_id] = remko_reg_translation[mode][self._langid]
+            raw = int(value, 16)
+            if self._model == WKF_120_DUO and reg_id in WKF_120_DUO_MODE_VALUES:
+                labels = WKF_120_DUO_MODE_VALUES[reg_id].get(raw)
+                self._hpstate[reg_id] = labels[self._langid] if labels else raw
+            else:
+                self._hpstate[reg_id] = remko_reg_translation[f"opmode{raw}"][self._langid]
         elif reg_type == "select_input":
             self._hpstate[reg_id] = self._get_select_mode(self._reg_name[reg_id], value)
         elif reg_type == "binary_sensor":
