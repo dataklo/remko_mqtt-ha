@@ -22,6 +22,8 @@ from .remko_regs import (
     FIELD_REGID,
     FIELD_REGTYPE,
     FIELD_UNIT,
+    WKF_120_DUO,
+    WKF_120_DUO_SENSOR_NAMES,
     get_remko_regs,
     remko_reg_translation,
 )
@@ -85,6 +87,9 @@ async def async_setup_entry(
 
     # Register-Map für das spezifische Wärmepumpen-Modell abrufen
     registers = get_remko_regs(heatpump.model)
+    sensor_names = remko_reg_translation
+    if heatpump.model == WKF_120_DUO:
+        sensor_names = sensor_names | WKF_120_DUO_SENSOR_NAMES
 
     for reg_name, reg_data in registers.items():
         reg_type = reg_data[FIELD_REGTYPE]
@@ -97,9 +102,9 @@ async def async_setup_entry(
 
         # Get friendly name from translation (list indexed by language)
         friendly_name = None
-        if reg_name in remko_reg_translation:
+        if reg_name in sensor_names:
             try:
-                friendly_name = remko_reg_translation[reg_name][heatpump.langid]
+                friendly_name = sensor_names[reg_name][heatpump.langid]
             except (IndexError, KeyError):
                 _LOGGER.warning(
                     "Could not get translation for %s at language index %s",

@@ -286,16 +286,16 @@ remko_reg_translation = {
     "hygiene_status": ["hygiene function", "Hygienefunktion"],
     "indoor_units_mode": ["All indoor units", "Geräteübersicht"],
     "io2_pump_speed_relative": [
-        "I/O 2 Pump speed A43.2 (relative)",
-        "I/O 2 Pumpendrehzahl A43.2 (relativ)",
+        "I/O 2 · A43.2 · Pump speed (relative)",
+        "I/O 2 · A43.2 · Pumpendrehzahl (relativ)",
     ],
     "io2_pump_speed_absolute": [
-        "I/O 2 Pump speed A43.2 (absolute)",
-        "I/O 2 Pumpendrehzahl A43.2 (absolut)",
+        "I/O 2 · A43.2 · Pump speed (absolute)",
+        "I/O 2 · A43.2 · Pumpendrehzahl (absolut)",
     ],
-    "io2_flow_temp": ["I/O 2 Flow temperature S13.2", "I/O 2 Vorlauftemperatur S13.2"],
-    "io2_flow_rate": ["I/O 2 Actual flow rate S24.2", "I/O 2 Ist-Volumenstrom S24.2"],
-    "io2_target_flow_rate": ["I/O 2 Target flow rate", "I/O 2 Soll-Volumenstrom"],
+    "io2_flow_temp": ["I/O 2 · S13.2 · Flow temperature", "I/O 2 · S13.2 · Vorlauftemperatur"],
+    "io2_flow_rate": ["I/O 2 · S24.2 · Actual flow rate", "I/O 2 · S24.2 · Ist-Volumenstrom"],
+    "io2_target_flow_rate": ["I/O 2 · Target flow rate", "I/O 2 · Soll-Volumenstrom"],
     "liquid_temp": ["Liquid temp.", "Flüssigkeitstemperatur"],
     "main_mode": ["Room climate mode", "Raumklima Modus"],
     "mixed_temp": ["Mixed temp.", "Gemischte Temperatur"],
@@ -364,4 +364,16 @@ remko_reg_translation = {
     "user_profile0": ["Profile A", "Profil A"],
     "user_profile1": ["Profile B", "Profil B"],
     "user_profile2": ["Profile C", "Profil C"],
+}
+
+
+# Display names for the first I/O on installations with two I/O modules.
+WKF_120_DUO_SENSOR_NAMES = {
+    "pump_speed_rel": [
+        "I/O 1 · A43 · Pump speed (relative)",
+        "I/O 1 · A43 · Pumpendrehzahl (relativ)",
+    ],
+    "hp_flow_temp": ["I/O 1 · S13 · Flow temperature", "I/O 1 · S13 · Vorlauftemperatur"],
+    "hp_return_temp": ["I/O 1 · S15 · Return temperature", "I/O 1 · S15 · Rücklauftemperatur"],
+    "heating_flow_rate": ["I/O 1 · S24 · Actual flow rate", "I/O 1 · S24 · Ist-Volumenstrom"],
 }
