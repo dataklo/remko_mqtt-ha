@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
@@ -23,6 +24,7 @@ from .const import (
     CONF_MQTT_NODE,
     DOMAIN,
 )
+from .curve import CURVE_REFERENCE_IDS, TemperatureCurve, curve_point_key
 from .remko_regs import (
     WKF_120_DUO,
     WKF_120_DUO_MODE_VALUES,
@@ -38,6 +40,7 @@ _KEEP_ALIVE_INTERVAL = 30  # seconds
 _WATCHDOG_TIMEOUT = 300  # 5 minutes
 _WATCHDOG_CHECK_INTERVAL = timedelta(minutes=1)
 _MQTT_SLEEP_DURATION = 5  # seconds
+_CURVE_WRITE_TIMEOUT = 12  # seconds
 
 
 class HeatPump:
@@ -78,6 +81,8 @@ class HeatPump:
 
         # Active registries
         self._active_regs = [5001]
+        self._curve_locks = {reg_id: asyncio.Lock() for reg_id in CURVE_REFERENCE_IDS}
+        self._curve_writes: dict[str, tuple[TemperatureCurve, asyncio.Event]] = {}
 
         # MQTT subscriptions
         self._unsub_data: Callable[[], None] | None = None
@@ -126,19 +131,28 @@ class HeatPump:
     async def build_query_list(self, hass: HomeAssistant) -> None:
         """Check entity registry for entity state (enabled/disabled) and build query list."""
         ent_reg = er.async_get(hass)
-        current_active_regs = []
+        active_regs: set[int] = set()
+        # Unavailable HA entities omit state attributes until their first reply.
+        curve_registers = {
+            f"{self._id}_{curve_point_key(name, point)}": data[0]
+            for name, data in self._remko_reg.items()
+            if data[1] == "curve"
+            for point in (0, 1)
+        }
 
         entries = er.async_entries_for_config_entry(ent_reg, self._entry.entry_id)
-
         for entry in entries:
-            if not entry.disabled:
-                state_obj = hass.states.get(entry.entity_id)
-                if state_obj:
-                    remko_code = state_obj.attributes.get("remko_code")
-                    if remko_code is not None:
-                        current_active_regs.append(int(remko_code))
+            if entry.disabled:
+                continue
+            if (curve_id := curve_registers.get(entry.unique_id)) is not None:
+                active_regs.add(int(curve_id))
+                active_regs.add(int(CURVE_REFERENCE_IDS[curve_id]))
+                continue
+            state_obj = hass.states.get(entry.entity_id)
+            if state_obj and (remko_code := state_obj.attributes.get("remko_code")) is not None:
+                active_regs.add(int(remko_code))
 
-        current_active_regs.sort()
+        current_active_regs = sorted(active_regs)
 
         if current_active_regs != self._active_regs:
             _LOGGER.info("Build new Remko query list")
@@ -190,7 +204,12 @@ class HeatPump:
         _LOGGER.debug("[%s] Register %s: %s", self._id, reg_id, value)
         reg_type = self._remko_reg[self._reg_name[reg_id]][1]
 
-        if reg_type == "switch":
+        if reg_type == "curve":
+            curve = TemperatureCurve.from_wire(reg_id, value)
+            self._hpstate[reg_id] = curve
+            if (pending := self._curve_writes.get(reg_id)) and curve == pending[0]:
+                pending[1].set()
+        elif reg_type == "switch":
             self._hpstate[reg_id] = int(value, 16) > 0
         elif reg_type == "timeprogram":
             self._hpstate[reg_id] = RemkoTimeProgramConverter.hex_to_timeprogram(value)
@@ -217,7 +236,7 @@ class HeatPump:
                 if factor == "" or factor is None:
                     factor = 1
                 self._hpstate[reg_id] = int(value, 16) * factor
-        elif reg_type in ("sensor_temp", "sensor_temp_inp"):
+        elif reg_type in ("sensor_temp", "sensor_temp_inp", "curve_reference"):
             if (
                 reg_id not in self._reg_time
                 or time.time() - self._reg_time[reg_id] > self._freq
@@ -321,6 +340,43 @@ class HeatPump:
     def update_state(self, command: str, state_command: str) -> None:
         """Send MQTT message to heat pump."""
         _LOGGER.debug("update_state: %s %s", command, state_command)
+
+    async def async_set_curve_point(self, reg_id: str, point: int, value: float) -> None:
+        """Write one curve point and wait for the full curve to be echoed."""
+        async with self._curve_locks[reg_id]:
+            current = self.get_value(reg_id)
+            if not isinstance(current, TemperatureCurve):
+                raise HomeAssistantError("Wait for the current curve to arrive from the heat pump.")
+
+            try:
+                new_curve = current.with_point(reg_id, point, value)
+            except ValueError as err:
+                raise HomeAssistantError(str(err)) from err
+            old_point = current.start if point == 0 else current.end
+            new_point = new_curve.start if point == 0 else new_curve.end
+            if old_point == new_point:
+                return
+
+            confirmed = asyncio.Event()
+            self._curve_writes[reg_id] = (new_curve, confirmed)
+            payload = self._build_mqtt_payload(
+                reg_id, "curve", self._reg_name[reg_id], new_curve.to_wire()
+            )
+            try:
+                async with asyncio.timeout(_CURVE_WRITE_TIMEOUT):
+                    await mqtt.async_publish(
+                        self._hass, self._cmd_topic, payload, qos=2, retain=False
+                    )
+                    await confirmed.wait()
+            except TimeoutError as err:
+                raise HomeAssistantError(
+                    "The heat pump did not confirm the curve change."
+                ) from err
+            finally:
+                self._curve_writes.pop(reg_id, None)
+                if not confirmed.is_set():
+                    self._hpstate[reg_id] = None
+                    self._hass.bus.async_fire(f"{self._domain}_{self._id}_msg_rec_event", {})
 
     async def send_mqtt_reg(self, reg_name: str, value: Any) -> None:
         """Send register value to heat pump via MQTT."""

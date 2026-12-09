@@ -37,6 +37,23 @@ The integration can be installed via [HACS](https://hacs.xyz/), or by manually c
 
 There's a [`custom card`](https://github.com/dataklo/remko_mqtt-ha/blob/master/remko_timeprogram_card.js) available to edit the heatpump's time programs (dhw and hc) which has to be added manually.
 
+
+## Heating and cooling curves for the WKF 120 Duo
+
+With **WKF 120 Duo** selected, Home Assistant creates four number entities for the first mixed circuit. Each curve has a flow temperature at +20 °C outdoors and a flow temperature at its design outdoor temperature. The values come from the heat pump and an edit is confirmed when the device reports the new curve.
+
+To show and edit both curves on a dashboard, copy [remko_curve_card.js](remko_curve_card.js) to `config/www/` and add `/local/remko_curve_card.js` as a JavaScript module under **Settings → Dashboards → Resources**. Then add a manual card and replace the example entity IDs with the four curve entities from your REMKO device.
+
+```yaml
+type: custom:remko-curve-card
+heating_start: number.your_heating_curve_start
+heating_end: number.your_heating_curve_end
+cooling_start: number.your_cooling_curve_start
+cooling_end: number.your_cooling_curve_end
+```
+
+The card uses the configured outdoor reference temperature for each curve. It updates the same settings as the four number entities.
+
 # Configuration
 This integration can be configured through the Home Assistant UI. From the Devices & Services page click 'Add Integration' and search for 'Remko MQTT Integration (dataklo)'. Select **WKF 120 Duo** for that model. It uses the WKF register map.
 

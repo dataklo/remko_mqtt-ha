@@ -5,13 +5,19 @@ from typing import Any
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_ID, CONF_NAME, CONF_VER, DOMAIN
+from .curve import (
+    CURVE_POINT_LIMITS,
+    CURVE_REFERENCE_IDS,
+    TemperatureCurve,
+    curve_point_key,
+)
 from .heatpump import HeatPump
 from .remko_regs import (
     FIELD_ACTIVE,
@@ -57,7 +63,14 @@ async def async_setup_entry(
         reg_id = reg_data[FIELD_REGID]
         active = reg_data.get(FIELD_ACTIVE, True)
 
-        # Only create number entities for sensor_temp_inp type that are available
+        if reg_type == "curve":
+            entities.extend(
+                HeatPumpCurvePoint(hass, heatpump, config_entry, reg_name, reg_id, point)
+                for point in (0, 1)
+            )
+            continue
+
+        # Only create number entities for supported scalar input types.
         if reg_type not in _NUMBER_TYPES:
             continue
 
@@ -226,3 +239,83 @@ class HeatPumpNumber(NumberEntity):
         await self._heatpump.send_mqtt_reg(self._reg_name, value)
 
         _LOGGER.info("Value sent for %s: %s", self._reg_name, value)
+
+
+class HeatPumpCurvePoint(HeatPumpNumber):
+    """One editable temperature in a curve shared by two number entities."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_available = False
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        heatpump: HeatPump,
+        config_entry: ConfigEntry,
+        reg_name: str,
+        reg_id: str,
+        point: int,
+    ) -> None:
+        curve_names = (
+            ("Heating curve", "Heizkurve")
+            if reg_id == "1146"
+            else ("Cooling curve", "Kühlkurve")
+        )
+        point_names = (
+            ("Flow at +20 °C outdoors", "Vorlauf bei +20 °C außen"),
+            ("Flow at design outdoor temperature", "Vorlauf bei Norm-Außentemperatur"),
+        )
+        reg_min, reg_max = CURVE_POINT_LIMITS[reg_id][point]
+        lang = heatpump.langid
+        super().__init__(
+            hass=hass,
+            heatpump=heatpump,
+            config_entry=config_entry,
+            reg_name=curve_point_key(reg_name, point),
+            reg_id=reg_id,
+            active=True,
+            reg_type="sensor_temp_inp",
+            reg_unit=None,
+            reg_min=reg_min,
+            reg_max=reg_max,
+            friendly_name=f"HK1 · {curve_names[lang]} · {point_names[point][lang]}",
+        )
+        self._point = point
+        self._curve_attributes: dict[str, Any] = {}
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the reference temperatures and the confirmed curve shape."""
+        return {**super().extra_state_attributes, **self._curve_attributes}
+
+    async def async_update(self) -> None:
+        """Read the selected point from the last reply."""
+        curve = self._heatpump.get_value(self._reg_id)
+        self._attr_available = isinstance(curve, TemperatureCurve)
+        if not isinstance(curve, TemperatureCurve):
+            self._attr_native_value = None
+            self._curve_attributes = {}
+            return
+
+        self._attr_native_value = (curve.start if self._point == 0 else curve.end) / 10
+        reference = 20 if self._point == 0 else self._heatpump.get_value(
+            CURVE_REFERENCE_IDS[self._reg_id]
+        )
+        self._curve_attributes = {
+            "reference_outdoor_temperature": (
+                reference if isinstance(reference, (int, float)) else None
+            ),
+            "curve_return_temperature": curve.return_at_end / 10,
+            "curve_exponent": curve.exponent / 100,
+        }
+
+    async def _async_update_from_event(self, event) -> None:
+        """Refresh point, availability and chart metadata together."""
+        previous = self._attr_native_value, self._attr_available, self._curve_attributes
+        await self.async_update()
+        if previous != (self._attr_native_value, self._attr_available, self._curve_attributes):
+            self.async_write_ha_state()
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Send an edit through the shared curve transaction."""
+        await self._heatpump.async_set_curve_point(self._reg_id, self._point, value)
