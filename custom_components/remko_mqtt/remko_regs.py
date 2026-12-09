@@ -4,7 +4,8 @@
 WKF = "wkf"
 WKF_120_DUO = "wkf_120_duo"
 WSP = "wsp"
-ALL = {WKF, WSP}
+WKF_MODELS = {WKF, WKF_120_DUO}
+ALL = WKF_MODELS | {WSP}
 
 # Remko generated register definitions
 FIELD_REGID = 0
@@ -53,7 +54,7 @@ REMKO_REGISTERS = [
     ("timeprogram_hc_b", ["1941", "timeprogram", "", "", "", "", False], ALL),
     ("timeprogram_hc_c", ["1942", "timeprogram", "", "", "", "", False], ALL),
     ("temp_adjust", ["1946", "sensor_temp_inp", "ºC", -10.0, 10.0, "", True], ALL),
-    ("main_mode", ["1951", "select_input", "", "", "", "", True], {WKF}),
+    ("main_mode", ["1951", "select_input", "", "", "", "", True], WKF_MODELS),
     ("system_separation", ["1967", "sensor_mode", "", "", "", "", False], ALL),
     ("heating_circ_mode", ["1972", "switch", "", "", "", "", False], ALL),
     ("fixed_temp_req", ["1974", "sensor_temp_inp", "ºC", 20.0, 60.0, "", False], ALL),
@@ -117,6 +118,16 @@ REMKO_REGISTERS = [
     ("errorcode_indoor", ["5204", "sensor_mode", "", "", "", "", False], ALL),
     ("compressor_frequency", ["5205", "sensor_freq", "Hz", "", "", "", False], ALL),
     ("power_own_use", ["5231", "sensor_el", "W", "", "", "", False], ALL),
+    (
+        "io2_pump_speed_relative",
+        ["5263", "sensor_num", "%", "", "", 1, True],
+        {WKF_120_DUO},
+    ),
+    (
+        "io2_pump_speed_absolute",
+        ["5268", "sensor_num", "rpm", "", "", 1, True],
+        {WKF_120_DUO},
+    ),
     ("el_consumption", ["5320", "sensor_el", "W", "", "", "", True], ALL),
     ("th_consumption", ["5321", "sensor_el", "W", "", "", "", False], ALL),
     ("energy_heating", ["5374", "sensor_en", "kWh", "", "", "", True], ALL),
@@ -144,10 +155,25 @@ REMKO_REGISTERS = [
     ("hc1_hvac_mode", ["5711", "sensor_mode", "", "", "", "", False], ALL),
     ("hc1_setpoint_offset", ["5718", "sensor_temp", "ºC", "", "", "", False], ALL),
     ("source_pump", ["5722", "binary_sensor", "", "", "", "", False], ALL),
+    (
+        "io2_flow_temp",
+        ["5736", "sensor_temp", "ºC", "", "", "", True],
+        {WKF_120_DUO},
+    ),
+    (
+        "io2_flow_rate",
+        ["5739", "sensor_num", "l/min", "", "", 0.1, True],
+        {WKF_120_DUO},
+    ),
     ("hc1_pump_demand", ["5799", "binary_sensor", "", "", "", "", False], ALL),
     ("hygiene_status", ["5803", "sensor_mode", "", "", "", "", False], ALL),
     ("compressor_starts", ["5822", "sensor_counter", "", 0, 65535, "", False], ALL),
     ("compressor_hours", ["5824", "sensor_counter", "h", 0, "", "", False], ALL),
+    (
+        "io2_target_flow_rate",
+        ["5860", "sensor_num", "l/min", "", "", 0.1, True],
+        {WKF_120_DUO},
+    ),
     ("refrigerant", ["5891", "sensor_mode", "", "", "", "", False], ALL),
     ("errorcode", ["5892", "sensor_mode", "", "", "", "", False], ALL),
 ]
@@ -155,9 +181,6 @@ REMKO_REGISTERS = [
 
 def get_remko_regs(selected_model: str = WKF) -> dict:
     """Return register map for the selected heat pump model."""
-    if selected_model == WKF_120_DUO:
-        selected_model = WKF
-
     regs = {}
     for key, reg_data, supported_models in REMKO_REGISTERS:
         if selected_model in supported_models:
@@ -262,6 +285,17 @@ remko_reg_translation = {
     "hygiene_mode": ["Hygiene function", "Hygienefunktion"],
     "hygiene_status": ["hygiene function", "Hygienefunktion"],
     "indoor_units_mode": ["All indoor units", "Geräteübersicht"],
+    "io2_pump_speed_relative": [
+        "I/O 2 Pump speed A43.2 (relative)",
+        "I/O 2 Pumpendrehzahl A43.2 (relativ)",
+    ],
+    "io2_pump_speed_absolute": [
+        "I/O 2 Pump speed A43.2 (absolute)",
+        "I/O 2 Pumpendrehzahl A43.2 (absolut)",
+    ],
+    "io2_flow_temp": ["I/O 2 Flow temperature S13.2", "I/O 2 Vorlauftemperatur S13.2"],
+    "io2_flow_rate": ["I/O 2 Actual flow rate S24.2", "I/O 2 Ist-Volumenstrom S24.2"],
+    "io2_target_flow_rate": ["I/O 2 Target flow rate", "I/O 2 Soll-Volumenstrom"],
     "liquid_temp": ["Liquid temp.", "Flüssigkeitstemperatur"],
     "main_mode": ["Room climate mode", "Raumklima Modus"],
     "mixed_temp": ["Mixed temp.", "Gemischte Temperatur"],
