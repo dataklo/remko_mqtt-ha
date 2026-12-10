@@ -5,7 +5,9 @@ from typing import Any
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -25,6 +27,13 @@ _LOGGER = logging.getLogger(__name__)
 # Constants
 _SELECT_TYPES = {"select_input"}
 _DEFAULT_ICON = "mdi:gauge"
+
+_CIRCUIT_MODE_LABELS = {
+    "hc1_heating_control_mode": ("Heating curve", "Heizkurve"),
+    "hc1_cooling_control_mode": ("Cooling curve", "Kühlkurve"),
+}
+_CIRCUIT_MODE_OPTIONS = ("curve", "fixed")
+_FIXED_MODE_LABELS = ("Fixed setpoint", "Festwert")
 
 # Option ranges for each select register
 _OPTION_CONFIG = {
@@ -93,6 +102,9 @@ async def async_setup_entry(
 
 def _get_select_options(reg_name: str, langid: int) -> list[str]:
     """Get translated options for a select register."""
+    if reg_name in _CIRCUIT_MODE_LABELS:
+        return list(_CIRCUIT_MODE_OPTIONS)
+
     if reg_name not in _OPTION_CONFIG:
         return []
 
@@ -154,6 +166,9 @@ class HeatPumpSelect(SelectEntity):
         # Options and state
         self._attr_options = options
         self._attr_current_option: str | None = None
+        self._circuit_mode = reg_name in _CIRCUIT_MODE_LABELS
+        if self._circuit_mode:
+            self._attr_entity_category = EntityCategory.CONFIG
 
         # Set entity registry enabled default based on active flag
         self._attr_entity_registry_enabled_default = active
@@ -175,8 +190,15 @@ class HeatPumpSelect(SelectEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Add reg_id to entity."""
-        return {"remko_code": self._reg_id}
+        """Expose the register and the chart's labels for circuit modes."""
+        attrs: dict[str, Any] = {"remko_code": self._reg_id}
+        if self._circuit_mode:
+            lang = self._heatpump.langid
+            attrs["option_labels"] = {
+                "curve": _CIRCUIT_MODE_LABELS[self._reg_name][lang],
+                "fixed": _FIXED_MODE_LABELS[lang],
+            }
+        return attrs
 
     async def async_added_to_hass(self) -> None:
         """Register MQTT event listener when entity is added to Home Assistant."""
@@ -197,7 +219,9 @@ class HeatPumpSelect(SelectEntity):
 
         value = self._heatpump.get_value(self._reg_id)
 
-        if value is None:
+        if self._circuit_mode:
+            value = value if value in _CIRCUIT_MODE_OPTIONS else None
+        elif value is None:
             _LOGGER.debug("Could not retrieve value for %s", self._reg_name)
             return
 
@@ -224,6 +248,11 @@ class HeatPumpSelect(SelectEntity):
 
         # Get current option/index
         current = self._heatpump.get_value(self._reg_id)
+        if self._circuit_mode:
+            if current not in _CIRCUIT_MODE_OPTIONS:
+                raise HomeAssistantError("Wait for the current circuit mode from the heat pump.")
+            await self._heatpump.async_set_hc1_setting(self._reg_name, option_index)
+            return
         current_index = None
 
         if isinstance(current, str):

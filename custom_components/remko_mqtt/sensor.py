@@ -16,6 +16,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_ID, CONF_NAME, CONF_VER, DOMAIN
+from .efficiency import EFFICIENCY_WINDOWS
 from .heatpump import HeatPump
 from .remko_regs import (
     FIELD_ACTIVE,
@@ -41,6 +42,7 @@ _SENSOR_TYPES = {
     "sensor_input",
     "sensor_mode",
     "sensor_num",
+    "sensor_num_signed",
     "sensor_temp",
     "timeprogram",
 }
@@ -55,6 +57,7 @@ _ICON_MAPPING = {
     "sensor_en": "mdi:lightning-bolt",
     "sensor_counter": "mdi:counter",
     "sensor_num": "mdi:numeric",
+    "sensor_num_signed": "mdi:numeric",
     "timeprogram": "mdi:calendar-clock",
 }
 
@@ -90,6 +93,10 @@ async def async_setup_entry(
     sensor_names = remko_reg_translation
     if heatpump.model == WKF_120_DUO:
         sensor_names = sensor_names | WKF_120_DUO_SENSOR_NAMES
+        entities.extend(
+            HeatPumpEfficiencySensor(heatpump, config_entry, minutes)
+            for minutes in EFFICIENCY_WINDOWS
+        )
 
     for reg_name, reg_data in registers.items():
         reg_type = reg_data[FIELD_REGTYPE]
@@ -188,6 +195,8 @@ class HeatPumpSensor(SensorEntity):
     @property
     def device_class(self) -> SensorDeviceClass | None:
         """Return the device class of this sensor."""
+        if self._reg_type == "sensor_num_signed" and self.native_unit_of_measurement == "K":
+            return getattr(SensorDeviceClass, "TEMPERATURE_DELTA", None)
         return _UNIT_TO_DEVICE_CLASS.get(self._attr_native_unit_of_measurement)
 
     @property
@@ -334,3 +343,35 @@ class HeatPumpSensor(SensorEntity):
                 self._state = "loaded"
         else:
             self._state = value
+
+
+class HeatPumpEfficiencySensor(SensorEntity):
+    """Rolling heat output divided by electricity consumed by the heat pump."""
+
+    _attr_has_entity_name = False
+    _attr_icon = "mdi:chart-line"
+    _attr_native_unit_of_measurement = "kWh/kWh"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_available = False
+
+    def __init__(
+        self, heatpump: HeatPump, config_entry: ConfigEntry, minutes: int
+    ) -> None:
+        self._heatpump = heatpump
+        self._minutes = minutes
+        self._attr_unique_id = f"{heatpump.id}_efficiency_{minutes}"
+        label = ("Performance factor", "Arbeitszahl")[heatpump.langid]
+        self._attr_name = f"{label} ({minutes} min)"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, heatpump.id)},
+            name=config_entry.data.get(CONF_NAME, "Remko Wärmepumpe"),
+            manufacturer="Remko",
+            model=config_entry.data.get(CONF_VER, "WKF"),
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    async def async_update(self) -> None:
+        """Poll even without MQTT traffic so stale windows become unavailable."""
+        self._attr_native_value = self._heatpump.efficiency.value(self._minutes)
+        self._attr_available = self._attr_native_value is not None

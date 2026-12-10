@@ -25,7 +25,12 @@ from .const import (
     DOMAIN,
 )
 from .curve import CURVE_REFERENCE_IDS, TemperatureCurve, curve_point_key
+from .efficiency import EFFICIENCY_REGISTERS, EFFICIENCY_WINDOWS, EfficiencyHistory
 from .remko_regs import (
+    FIELD_MAXVALUE,
+    FIELD_MINVALUE,
+    FIELD_REGID,
+    FIELD_REGTYPE,
     WKF_120_DUO,
     WKF_120_DUO_MODE_VALUES,
     get_remko_regs,
@@ -40,7 +45,10 @@ _KEEP_ALIVE_INTERVAL = 30  # seconds
 _WATCHDOG_TIMEOUT = 300  # 5 minutes
 _WATCHDOG_CHECK_INTERVAL = timedelta(minutes=1)
 _MQTT_SLEEP_DURATION = 5  # seconds
-_CURVE_WRITE_TIMEOUT = 12  # seconds
+_REGISTER_WRITE_TIMEOUT = 12  # seconds
+_HC1_MODE_NAMES = {"hc1_heating_control_mode", "hc1_cooling_control_mode"}
+_HC1_SETTING_NAMES = _HC1_MODE_NAMES | {"fixed_temp_req", "hc1_cooling_fixed_temp"}
+_HC1_MODE_VALUES = {0: "curve", 1: "fixed"}
 
 
 class HeatPump:
@@ -81,8 +89,9 @@ class HeatPump:
 
         # Active registries
         self._active_regs = [5001]
-        self._curve_locks = {reg_id: asyncio.Lock() for reg_id in CURVE_REFERENCE_IDS}
-        self._curve_writes: dict[str, tuple[TemperatureCurve, asyncio.Event]] = {}
+        self._register_locks: dict[str, asyncio.Lock] = {}
+        self._pending_writes: dict[str, tuple[TemperatureCurve | str | float, asyncio.Event]] = {}
+        self.efficiency = EfficiencyHistory()
 
         # MQTT subscriptions
         self._unsub_data: Callable[[], None] | None = None
@@ -140,6 +149,17 @@ class HeatPump:
             for point in (0, 1)
         }
 
+        setting_registers = {}
+        efficiency_ids = set()
+        if self._model == WKF_120_DUO:
+            setting_registers = {
+                f"{self._id}_{name}": self._remko_reg[name][FIELD_REGID]
+                for name in _HC1_SETTING_NAMES
+            }
+            efficiency_ids = {
+                f"{self._id}_efficiency_{minutes}" for minutes in EFFICIENCY_WINDOWS
+            }
+
         entries = er.async_entries_for_config_entry(ent_reg, self._entry.entry_id)
         for entry in entries:
             if entry.disabled:
@@ -147,6 +167,12 @@ class HeatPump:
             if (curve_id := curve_registers.get(entry.unique_id)) is not None:
                 active_regs.add(int(curve_id))
                 active_regs.add(int(CURVE_REFERENCE_IDS[curve_id]))
+                continue
+            if (setting_id := setting_registers.get(entry.unique_id)) is not None:
+                active_regs.add(int(setting_id))
+                continue
+            if entry.unique_id in efficiency_ids:
+                active_regs.update(map(int, EFFICIENCY_REGISTERS))
                 continue
             state_obj = hass.states.get(entry.entity_id)
             if state_obj and (remko_code := state_obj.attributes.get("remko_code")) is not None:
@@ -184,6 +210,8 @@ class HeatPump:
         if message.topic == self._data_topic:
             self._last_time = time.time()
             json_dict = json.loads(message.payload.strip()).get("values", {})
+            if self._model == WKF_120_DUO:
+                self.efficiency.record(json_dict)
 
             for register_id, value in json_dict.items():
                 if register_id in self._reg_name:
@@ -205,10 +233,7 @@ class HeatPump:
         reg_type = self._remko_reg[self._reg_name[reg_id]][1]
 
         if reg_type == "curve":
-            curve = TemperatureCurve.from_wire(reg_id, value)
-            self._hpstate[reg_id] = curve
-            if (pending := self._curve_writes.get(reg_id)) and curve == pending[0]:
-                pending[1].set()
+            self._hpstate[reg_id] = TemperatureCurve.from_wire(reg_id, value)
         elif reg_type == "switch":
             self._hpstate[reg_id] = int(value, 16) > 0
         elif reg_type == "timeprogram":
@@ -225,6 +250,7 @@ class HeatPump:
             "sensor_counter",
             "sensor_freq",
             "sensor_num",
+            "sensor_num_signed",
             "sensor_percent_inp",
         ):
             if (
@@ -235,10 +261,16 @@ class HeatPump:
                 factor = self._remko_reg[self._reg_name[reg_id]][5]
                 if factor == "" or factor is None:
                     factor = 1
-                self._hpstate[reg_id] = int(value, 16) * factor
-        elif reg_type in ("sensor_temp", "sensor_temp_inp", "curve_reference"):
+                raw = int(value, 16)
+                if reg_type == "sensor_num_signed" and raw >= 0x8000:
+                    raw -= 0x10000
+                self._hpstate[reg_id] = raw * factor
+        elif reg_type in (
+            "sensor_temp", "sensor_temp_inp", "sensor_fixed_temp_inp", "curve_reference"
+        ):
             if (
-                reg_id not in self._reg_time
+                reg_type == "sensor_fixed_temp_inp"
+                or reg_id not in self._reg_time
                 or time.time() - self._reg_time[reg_id] > self._freq
             ):
                 self._reg_time[reg_id] = time.time()
@@ -256,9 +288,15 @@ class HeatPump:
         elif reg_type == "binary_sensor":
             self._hpstate[reg_id] = f"{int(value, 16):02X}"
 
-    def _get_select_mode(self, reg_id: str, value: str) -> str:
+        if (pending := self._pending_writes.get(reg_id)) and self._hpstate[reg_id] == pending[0]:
+            pending[1].set()
+
+    def _get_select_mode(self, reg_id: str, value: str) -> str | None:
         """Get select mode display name from register value."""
         int_value = int(value, 16)
+        if reg_id in _HC1_MODE_NAMES:
+            return _HC1_MODE_VALUES.get(int_value)
+
         mode_map = {
             "main_mode": f"mode{int_value}",
             "dhw_opmode": f"dhwopmode{int_value}",
@@ -343,7 +381,7 @@ class HeatPump:
 
     async def async_set_curve_point(self, reg_id: str, point: int, value: float) -> None:
         """Write one curve point and wait for the full curve to be echoed."""
-        async with self._curve_locks[reg_id]:
+        async with self._register_locks.setdefault(reg_id, asyncio.Lock()):
             current = self.get_value(reg_id)
             if not isinstance(current, TemperatureCurve):
                 raise HomeAssistantError("Wait for the current curve to arrive from the heat pump.")
@@ -357,26 +395,54 @@ class HeatPump:
             if old_point == new_point:
                 return
 
-            confirmed = asyncio.Event()
-            self._curve_writes[reg_id] = (new_curve, confirmed)
             payload = self._build_mqtt_payload(
                 reg_id, "curve", self._reg_name[reg_id], new_curve.to_wire()
             )
-            try:
-                async with asyncio.timeout(_CURVE_WRITE_TIMEOUT):
-                    await mqtt.async_publish(
-                        self._hass, self._cmd_topic, payload, qos=2, retain=False
-                    )
-                    await confirmed.wait()
-            except TimeoutError as err:
-                raise HomeAssistantError(
-                    "The heat pump did not confirm the curve change."
-                ) from err
-            finally:
-                self._curve_writes.pop(reg_id, None)
-                if not confirmed.is_set():
-                    self._hpstate[reg_id] = None
-                    self._hass.bus.async_fire(f"{self._domain}_{self._id}_msg_rec_event", {})
+            await self._async_publish_confirmed(reg_id, payload, new_curve)
+
+    async def async_set_hc1_setting(self, reg_name: str, value: int | float) -> None:
+        """Write a first mixed circuit setting with device confirmation."""
+        if self._model != WKF_120_DUO or reg_name not in _HC1_SETTING_NAMES:
+            raise HomeAssistantError("This setting is only available for the WKF 120 Duo.")
+
+        register = self._remko_reg[reg_name]
+        reg_id = register[FIELD_REGID]
+        reg_type = register[FIELD_REGTYPE]
+        lower, upper = register[FIELD_MINVALUE], register[FIELD_MAXVALUE]
+        if not lower <= value <= upper or value % 1:
+            raise HomeAssistantError(f"Enter a whole number between {lower:g} and {upper:g}.")
+        expected = _HC1_MODE_VALUES[int(value)] if reg_name in _HC1_MODE_NAMES else value
+        async with self._register_locks.setdefault(reg_id, asyncio.Lock()):
+            current = self.get_value(reg_id)
+            if current is None or current == "unknown":
+                raise HomeAssistantError("Wait for the setting to arrive from the heat pump.")
+            if current == expected:
+                return
+
+            payload = self._build_mqtt_payload(reg_id, reg_type, reg_name, value)
+            await self._async_publish_confirmed(reg_id, payload, expected)
+
+    async def _async_publish_confirmed(
+        self, reg_id: str, payload: str, expected: TemperatureCurve | str | float
+    ) -> None:
+        """Await the heat pump's readback of a serialized register write."""
+        confirmed = asyncio.Event()
+        self._pending_writes[reg_id] = (expected, confirmed)
+        try:
+            async with asyncio.timeout(_REGISTER_WRITE_TIMEOUT):
+                await mqtt.async_publish(
+                    self._hass, self._cmd_topic, payload, qos=2, retain=False
+                )
+                await confirmed.wait()
+        except TimeoutError as err:
+            raise HomeAssistantError(
+                "The heat pump did not confirm the requested change."
+            ) from err
+        finally:
+            self._pending_writes.pop(reg_id, None)
+            if not confirmed.is_set():
+                self._hpstate[reg_id] = None
+                self._hass.bus.async_fire(f"{self._domain}_{self._id}_msg_rec_event", {})
 
     async def send_mqtt_reg(self, reg_name: str, value: Any) -> None:
         """Send register value to heat pump via MQTT."""
@@ -411,7 +477,7 @@ class HeatPump:
         """Build MQTT payload based on reg_type."""
         if reg_type == "timeprogram":
             return json.dumps({"values": {reg_id: value}})
-        if reg_type == "sensor_temp_inp":
+        if reg_type in ("sensor_temp_inp", "sensor_fixed_temp_inp"):
             hex_str = f"{round(value * 10) & 0xFFFF:04X}"
             return json.dumps({"values": {reg_id: hex_str}})
         if reg_type == "sensor_percent_inp":

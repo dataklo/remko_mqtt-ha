@@ -52,7 +52,36 @@ cooling_start: number.your_cooling_curve_start
 cooling_end: number.your_cooling_curve_end
 ```
 
-The card uses the configured outdoor reference temperature for each curve. It updates the same settings as the four number entities.
+The card shows outdoor temperatures from +20 to −20 °C for heating and +20 to +65 °C for cooling. Each design point remains at the outdoor temperature configured on the unit.
+
+Add these optional keys to show live markers and edit the first mixed circuit mode and fixed setpoints. Replace the examples with the IDs of your REMKO entities.
+
+```yaml
+outdoor_temperature: sensor.your_outdoor_temperature
+flow_target: sensor.your_hk1_target_temperature
+flow_actual: sensor.your_hk1_actual_temperature
+heating_mode: select.your_hk1_heating_control_mode
+cooling_mode: select.your_hk1_cooling_control_mode
+heating_fixed: number.your_hk1_fixed_heating_setpoint
+cooling_fixed: number.your_hk1_fixed_cooling_setpoint
+```
+
+For the yellow target and red actual markers, use your outdoor temperature and the two **HK1** temperatures. If `HK1 Soll-Temperatur`, `HK1 Ist-Temperatur` or the previously installed heating fixed setpoint is disabled, enable it on the REMKO device page in Home Assistant.
+
+## PV status, dew point and rolling performance
+
+On the WKF 120 Duo, the **PV electricity in use** binary sensor shows when REMKO is using PV power. The two PV offsets show the continuous heating and hot water setpoint increases in kelvin. The HK1 dew point is available as a temperature sensor.
+
+The **60-minute** and **120-minute** performance sensors divide heat delivered by electrical energy consumed within the respective recent window. The REMKO counters report whole kWh. The 120-minute value usually varies less at low load. Both sensors need a full window of valid paired measurements after startup or a long gap. Use both in a standard **History Graph** dashboard card.
+
+```yaml
+type: history-graph
+title: Wärmepumpe · Arbeitszahl
+hours_to_show: 24
+entities:
+  - sensor.your_performance_60_min
+  - sensor.your_performance_120_min
+```
 
 # Configuration
 This integration can be configured through the Home Assistant UI. From the Devices & Services page click 'Add Integration' and search for 'Remko MQTT Integration (dataklo)'. Select **WKF 120 Duo** for that model. It uses the WKF register map.

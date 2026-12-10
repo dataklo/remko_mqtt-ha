@@ -173,7 +173,7 @@ class HeatPumpBinarySensor(BinarySensorEntity):
             return
 
         self._attr_available = True
-        self._attr_is_on = value == _BINARY_STATE_ON
+        self._attr_is_on = self._decode_state(value)
 
     async def _async_update_from_event(self, event) -> None:
         """Handle MQTT event and update state if changed."""
@@ -184,9 +184,16 @@ class HeatPumpBinarySensor(BinarySensorEntity):
             _LOGGER.debug("Could not retrieve value for %s", self._reg_name)
             return
 
-        new_state = value == _BINARY_STATE_ON
+        new_state = self._decode_state(value)
 
         if self._attr_is_on != new_state:
             self._attr_is_on = new_state
             self.async_write_ha_state()
             _LOGGER.debug("State updated: %s -> %s", self._reg_name, new_state)
+
+
+    def _decode_state(self, value: str) -> bool | None:
+        """Keep PV usage unknown until REMKO reports on or off."""
+        if self._reg_name == "pv_power_use" and value not in ("00", "01"):
+            return None
+        return value == _BINARY_STATE_ON

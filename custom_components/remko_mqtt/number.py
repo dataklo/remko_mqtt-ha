@@ -7,6 +7,7 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -33,8 +34,9 @@ from .remko_regs import (
 _LOGGER = logging.getLogger(__name__)
 
 # Constants
-_NUMBER_TYPES = {"sensor_percent_inp", "sensor_temp_inp"}
-_TEMPERATURE_TYPES = {"sensor_temp", "sensor_temp_inp"}
+_FIXED_TEMPERATURE_TYPE = "sensor_fixed_temp_inp"
+_NUMBER_TYPES = {"sensor_percent_inp", "sensor_temp_inp", _FIXED_TEMPERATURE_TYPE}
+_TEMPERATURE_TYPES = {"sensor_temp", "sensor_temp_inp", _FIXED_TEMPERATURE_TYPE}
 _TEMPERATURE_UNITS = {"C", "°C"}
 _DEFAULT_STEP = 0.5
 _TEMPERATURE_ICON = "mdi:temperature-celsius"
@@ -76,7 +78,11 @@ async def async_setup_entry(
 
         # Get friendly name from translation
         friendly_name = None
-        if reg_name in remko_reg_translation:
+        if reg_type == _FIXED_TEMPERATURE_TYPE and reg_name == "fixed_temp_req":
+            friendly_name = ("HK1 · Fixed heating setpoint", "HK1 · Festwert Heizen")[
+                heatpump.langid
+            ]
+        elif reg_name in remko_reg_translation:
             try:
                 friendly_name = remko_reg_translation[reg_name][heatpump.langid]
             except (IndexError, KeyError):
@@ -144,6 +150,9 @@ class HeatPumpNumber(NumberEntity):
         # Register metadata
         self._reg_name = reg_name
         self._reg_id = reg_id
+        self._fixed_temperature = reg_type == _FIXED_TEMPERATURE_TYPE
+        if self._fixed_temperature:
+            self._attr_entity_category = EntityCategory.CONFIG
 
         # Set entity registry enabled default based on active flag
         self._attr_entity_registry_enabled_default = active
@@ -165,7 +174,7 @@ class HeatPumpNumber(NumberEntity):
 
         self._attr_native_min_value = reg_min
         self._attr_native_max_value = reg_max
-        if reg_type == "sensor_percent_inp":
+        if reg_type in ("sensor_percent_inp", _FIXED_TEMPERATURE_TYPE):
             self._attr_native_step = 1.0
         else:
             self._attr_native_step = _DEFAULT_STEP
@@ -202,6 +211,10 @@ class HeatPumpNumber(NumberEntity):
         _LOGGER.debug("Updating number entity state for %s", self._reg_name)
         value = self._heatpump.get_value(self._reg_id)
 
+        if self._fixed_temperature:
+            self._attr_native_value = self._confirmed_fixed_value(value)
+            return
+
         if value is None:
             _LOGGER.warning("Could not retrieve value for %s", self._reg_name)
             self._attr_available = False
@@ -215,7 +228,9 @@ class HeatPumpNumber(NumberEntity):
         _LOGGER.debug("MQTT event received for %s", self._reg_name)
         value = self._heatpump.get_value(self._reg_id)
 
-        if value is None:
+        if self._fixed_temperature:
+            value = self._confirmed_fixed_value(value)
+        elif value is None:
             _LOGGER.debug("Could not retrieve value for %s", self._reg_name)
             return
 
@@ -229,6 +244,16 @@ class HeatPumpNumber(NumberEntity):
         _LOGGER.debug("Setting value for %s to %s", self._reg_name, value)
 
         current = self._heatpump.get_value(self._reg_id)
+        if self._fixed_temperature:
+            if self._confirmed_fixed_value(current) is None:
+                raise HomeAssistantError("Wait for the current fixed setpoint from the heat pump.")
+            if (
+                not self._attr_native_min_value <= value <= self._attr_native_max_value
+                or value % 1
+            ):
+                raise HomeAssistantError("Enter a whole number within the setpoint range.")
+            await self._heatpump.async_set_hc1_setting(self._reg_name, value)
+            return
 
         # Only send if value actually changed
         if value == current:
@@ -239,6 +264,11 @@ class HeatPumpNumber(NumberEntity):
         await self._heatpump.send_mqtt_reg(self._reg_name, value)
 
         _LOGGER.info("Value sent for %s: %s", self._reg_name, value)
+
+    @staticmethod
+    def _confirmed_fixed_value(value: Any) -> float | None:
+        """Leave the state unknown until this register has a numeric reading."""
+        return value if isinstance(value, (int, float)) else None
 
 
 class HeatPumpCurvePoint(HeatPumpNumber):
