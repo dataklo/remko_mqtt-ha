@@ -42,7 +42,9 @@ There's a [`custom card`](https://github.com/dataklo/remko_mqtt-ha/blob/master/r
 
 With **WKF 120 Duo** selected, Home Assistant creates four number entities for the first mixed circuit. Each curve has a flow temperature at +20 °C outdoors and a flow temperature at its design outdoor temperature. The values come from the heat pump and an edit is confirmed when the device reports the new curve.
 
-To show and edit both curves on a dashboard, copy [remko_curve_card.js](remko_curve_card.js) to `config/www/` and add `/local/remko_curve_card.js` as a JavaScript module under **Settings → Dashboards → Resources**. Then add a manual card and replace the example entity IDs with the four curve entities from your REMKO device.
+Add `/remko_mqtt/remko_curve_card.js` as a **JavaScript module** under **Settings → Dashboards → Resources**. If you already use the curve card, edit its resource URL there once. HACS installs the matching chart module with each integration update. Reload the dashboard after restarting Home Assistant to load the updated module.
+
+For a new card, add a manual card and replace the example IDs with the four curve entities from your REMKO device.
 
 ```yaml
 type: custom:remko-curve-card

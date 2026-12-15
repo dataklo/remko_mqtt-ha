@@ -1,8 +1,11 @@
 """Remko MQTT custom integration."""
 
 import logging
+from pathlib import Path
 from typing import Any
 
+from aiohttp import web
+from homeassistant.components.http import HomeAssistantView
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import Event, HomeAssistant
@@ -26,8 +29,25 @@ PLATFORMS = [
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up Remko-MQTT integration."""
     _LOGGER.info("Set up Remko-MQTT integration")
+    if hass.http is not None:
+        hass.http.register_view(RemkoCurveCardView)
     hass.data.setdefault(DOMAIN, RemkoWorker(hass))
     return True
+
+
+class RemkoCurveCardView(HomeAssistantView):
+    """Serve the dashboard module bundled with this integration version."""
+
+    url = f"/{DOMAIN}/remko_curve_card.js"
+    name = f"{DOMAIN}:curve-card"
+    requires_auth = False
+
+    async def get(self, _request: web.Request) -> web.FileResponse:
+        """Serve the current module at its fixed dashboard resource URL."""
+        return web.FileResponse(
+            Path(__file__).with_name("remko_curve_card.js"),
+            headers={"Cache-Control": "no-store", "Content-Type": "text/javascript"},
+        )
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
