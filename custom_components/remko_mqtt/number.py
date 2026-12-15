@@ -8,6 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -80,6 +81,7 @@ async def async_setup_entry(
         # Get friendly name from translation
         friendly_name = None
         if reg_type == _FIXED_TEMPERATURE_TYPE and reg_name == "fixed_temp_req":
+            _async_enable_legacy_heating_setpoint(hass, config_entry, heatpump.id)
             friendly_name = ("HK1 · Fixed heating setpoint", "HK1 · Festwert Heizen")[
                 heatpump.langid
             ]
@@ -110,6 +112,25 @@ async def async_setup_entry(
         )
 
     async_add_entities(entities)
+
+
+@callback
+def _async_enable_legacy_heating_setpoint(
+    hass: HomeAssistant, config_entry: ConfigEntry, heatpump_id: str
+) -> None:
+    """Enable a Duo heating setpoint carried over from the old disabled default."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("number", DOMAIN, f"{heatpump_id}_fixed_temp_req")
+    if entity_id is None:
+        return
+
+    entry = registry.async_get(entity_id)
+    if (
+        entry is not None
+        and entry.config_entry_id == config_entry.entry_id
+        and entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+    ):
+        registry.async_update_entity(entity_id, disabled_by=None)
 
 
 class HeatPumpNumber(NumberEntity):
