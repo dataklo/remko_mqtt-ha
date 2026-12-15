@@ -7,6 +7,7 @@ import struct
 # The first reference is fixed by the controller. The second is read from the
 # configured heating or cooling design outdoor temperature.
 CURVE_REFERENCE_IDS = {"1146": "1250", "2271": "1388"}
+CURVE_LIVE_REGISTERS = {"live_outdoor_temperature": "5032", "live_flow_target": "5035"}
 CURVE_POINT_LIMITS = {
     "1146": ((15.0, 35.0), (20.0, 90.0)),
     "2271": ((15.0, 35.0), (5.0, 25.0)),

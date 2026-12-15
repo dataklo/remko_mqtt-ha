@@ -14,6 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_ID, CONF_NAME, CONF_VER, DOMAIN
 from .curve import (
+    CURVE_LIVE_REGISTERS,
     CURVE_POINT_LIMITS,
     CURVE_REFERENCE_IDS,
     TemperatureCurve,
@@ -338,6 +339,10 @@ class HeatPumpCurvePoint(HeatPumpNumber):
             "curve_return_temperature": curve.return_at_end / 10,
             "curve_exponent": curve.exponent / 100,
         }
+        for attribute, register in CURVE_LIVE_REGISTERS.items():
+            value = self._heatpump.get_value(register)
+            if isinstance(value, (int, float)):
+                self._curve_attributes[attribute] = value
 
     async def _async_update_from_event(self, event) -> None:
         """Refresh point, availability and chart metadata together."""

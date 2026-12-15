@@ -14,6 +14,9 @@ const REMKO_CURVE_LABELS = {
     curve: "Kurve",
     fixed: "Festwert",
     target: "Vorlauf Soll",
+    above: "darüber",
+    below: "darunter",
+    matches: "stimmt überein",
     actual: "Vorlauf Ist",
     outside: "außerhalb des Diagramms",
     apply: "Übernehmen",
@@ -39,6 +42,9 @@ const REMKO_CURVE_LABELS = {
     curve: "Curve",
     fixed: "Fixed setpoint",
     target: "Flow target",
+    above: "above",
+    below: "below",
+    matches: "matches",
     actual: "Flow actual",
     outside: "outside the chart range",
     apply: "Apply",
@@ -73,7 +79,7 @@ class RemkoCurveCard extends HTMLElement {
           color: var(--primary-text-color, #23343e);
           --curve-supply: var(--primary-color, #168ab2);
           --curve-return: var(--accent-color, #b55f2e);
-          --curve-target: #ffcc2b;
+          --curve-target: #df44a6;
           --curve-actual: #e2464a;
           --curve-line: var(--divider-color, #dce5eb);
           --curve-soft: var(--secondary-background-color, #f3f6f8);
@@ -159,6 +165,14 @@ class RemkoCurveCard extends HTMLElement {
         .legend-target::before { background: var(--curve-target); }
         .legend-actual::before { background: var(--curve-actual); }
         .legend-outside { width: 100%; text-align: center; }
+        .comparison {
+          margin: 10px 0 0;
+          padding: 8px 10px;
+          border-radius: 8px;
+          background: var(--curve-soft);
+          text-align: center;
+          font-size: 0.875rem;
+        }
         .empty {
           min-height: 150px;
           display: grid;
@@ -244,6 +258,7 @@ class RemkoCurveCard extends HTMLElement {
               <span class="legend-item legend-actual" hidden></span>
               <span class="legend-outside" hidden></span>
             </div>
+            <div class="comparison" hidden></div>
             <div class="empty" role="status" hidden></div>
           </div>
           <div class="controls">${REMKO_CURVE_NUMBERS.map((point) => `
@@ -285,6 +300,7 @@ class RemkoCurveCard extends HTMLElement {
     this._legendTarget = root.querySelector(".legend-target");
     this._legendActual = root.querySelector(".legend-actual");
     this._legendOutside = root.querySelector(".legend-outside");
+    this._comparison = root.querySelector(".comparison");
     this._tabButtons = Object.fromEntries(REMKO_CURVE_MODES.map((mode) => {
       const button = root.getElementById(`${mode}-tab`);
       button.addEventListener("click", () => this._setMode(mode));
@@ -428,10 +444,12 @@ class RemkoCurveCard extends HTMLElement {
     return value === null ? null : value * 9 / 5 + 32;
   }
 
-  _temperature(key, unit) {
+  _temperature(key, unit, fallbackCelsius = null) {
     const entity = this._entity(key);
-    const value = this._number(entity?.state);
-    const sourceUnit = entity?.attributes?.unit_of_measurement || "°C";
+    const configuredValue = this._number(entity?.state);
+    const value = configuredValue ?? this._number(fallbackCelsius);
+    const sourceUnit = configuredValue === null
+      ? "°C" : entity.attributes?.unit_of_measurement || "°C";
     if (value === null || sourceUnit === unit) return value;
     if (sourceUnit === "°F") return (value - 32) * 5 / 9;
     return unit === "°F" ? this._fahrenheit(value) : value;
@@ -569,13 +587,40 @@ class RemkoCurveCard extends HTMLElement {
     const ticks = unit === "°F" ? celsiusTicks.map((value) => this._fahrenheit(value)) : celsiusTicks;
     const axisStart = ticks[0];
     const axisEnd = ticks[ticks.length - 1];
-    const outdoor = this._temperature("outdoor_temperature", unit);
-    const target = this._temperature("flow_target", unit);
+    const outdoor = this._temperature("outdoor_temperature", unit,
+      end?.attributes?.live_outdoor_temperature ?? start?.attributes?.live_outdoor_temperature);
+    const target = this._temperature("flow_target", unit,
+      end?.attributes?.live_flow_target ?? start?.attributes?.live_flow_target);
     const actual = this._temperature("flow_actual", unit);
     return {
       startTarget, endTarget, startOutdoor, endOutdoor, returnTarget, exponent, unit,
       axisStart, axisEnd, ticks, outdoor, target, actual, fixedTarget,
     };
+  }
+
+  _waterTemperatures(curve, outdoor) {
+    if (curve.fixedTarget !== null) return [curve.fixedTarget];
+
+    const { startOutdoor, endOutdoor, startTarget, endTarget, returnTarget, exponent } = curve;
+    const ratio = Math.max(0, (startOutdoor - outdoor) / (startOutdoor - endOutdoor));
+    const difference = endTarget - returnTarget;
+    const supply = ((endTarget + returnTarget) / 2 - startTarget)
+      * Math.pow(ratio, 1 / exponent) + startTarget + difference / 2 * ratio;
+    return [supply, supply - difference * ratio];
+  }
+
+  _updateComparison(curve, outdoorsInView, labels) {
+    this._comparison.hidden = !outdoorsInView || curve.target === null;
+    if (this._comparison.hidden) return;
+
+    const [reference] = this._waterTemperatures(curve, curve.outdoor);
+    const referenceLabel = curve.fixedTarget === null ? labels.curve : labels.fixed;
+    const delta = curve.target - reference;
+    const magnitude = Math.round(Math.abs(delta) * 10) / 10;
+    const differenceUnit = curve.unit === "°F" ? "°F" : "K";
+    const difference = magnitude === 0 ? labels.matches
+      : `${this._format(magnitude)} ${differenceUnit} ${delta > 0 ? labels.above : labels.below}`;
+    this._comparison.textContent = `${referenceLabel} ${this._format(Math.round(reference * 10) / 10)} ${curve.unit} · ${labels.target} ${difference}`;
   }
 
   _render(force = false) {
@@ -609,6 +654,7 @@ class RemkoCurveCard extends HTMLElement {
     if (!this._legendOutside.hidden) {
       this._legendOutside.textContent = `${labels.outdoor} ${this._format(curve.outdoor)} ${curve.unit} (${labels.outside})`;
     }
+    this._updateComparison(curve, outdoorsInView, labels);
     this._canvas.hidden = !curve;
     this._legend.hidden = !curve;
     this._empty.hidden = Boolean(curve);
@@ -638,8 +684,8 @@ class RemkoCurveCard extends HTMLElement {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (!curve || width < 100 || height < 100) return;
-    const { startTarget, endTarget, startOutdoor, endOutdoor, returnTarget, exponent, unit,
-      axisStart, axisEnd, ticks, outdoor, target, actual, fixedTarget } = curve;
+    const { startTarget, endTarget, startOutdoor, endOutdoor, unit, axisStart, axisEnd,
+      ticks, outdoor, target, actual, fixedTarget } = curve;
     const scale = window.devicePixelRatio || 1;
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
@@ -652,7 +698,7 @@ class RemkoCurveCard extends HTMLElement {
     const labels = this._labels();
     const primary = color("--primary-color", "#168ab2");
     const secondary = color("--accent-color", "#b55f2e");
-    const targetColor = color("--curve-target", "#ffcc2b");
+    const targetColor = color("--curve-target", "#df44a6");
     const actualColor = color("--curve-actual", "#e2464a");
     const grid = color("--divider-color", "#dce5eb");
     const text = color("--secondary-text-color", "#50616b");
@@ -662,18 +708,13 @@ class RemkoCurveCard extends HTMLElement {
     const top = 27;
     const bottom = height - 46;
     const samples = Array.from({ length: 61 }, (_, index) => {
-      if (fixedTarget !== null) return [fixedTarget];
       const sampleOutdoor = axisStart + (axisEnd - axisStart) * index / 60;
-      const ratio = Math.max(0, (startOutdoor - sampleOutdoor) / (startOutdoor - endOutdoor));
-      const difference = endTarget - returnTarget;
-      const supply = ((endTarget + returnTarget) / 2 - startTarget)
-        * Math.pow(ratio, 1 / exponent) + startTarget + difference / 2 * ratio;
-      return [supply, supply - difference * ratio];
+      return this._waterTemperatures(curve, sampleOutdoor);
     });
     const temperatures = samples.flat();
     const outdoorRatio = (outdoor - axisStart) / (axisEnd - axisStart);
     const markers = outdoor !== null && outdoorRatio >= 0 && outdoorRatio <= 1
-      ? [[target, targetColor, 6], [actual, actualColor, 4]].filter(([value]) => value !== null)
+      ? [[target, targetColor, 7], [actual, actualColor, 4]].filter(([value]) => value !== null)
       : [];
     temperatures.push(...markers.map(([value]) => value));
     const lowest = Math.min(...temperatures);

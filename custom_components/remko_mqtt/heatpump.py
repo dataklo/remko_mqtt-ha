@@ -24,7 +24,12 @@ from .const import (
     CONF_MQTT_NODE,
     DOMAIN,
 )
-from .curve import CURVE_REFERENCE_IDS, TemperatureCurve, curve_point_key
+from .curve import (
+    CURVE_LIVE_REGISTERS,
+    CURVE_REFERENCE_IDS,
+    TemperatureCurve,
+    curve_point_key,
+)
 from .efficiency import EFFICIENCY_REGISTERS, EFFICIENCY_WINDOWS, EfficiencyHistory
 from .remko_regs import (
     FIELD_MAXVALUE,
@@ -167,6 +172,7 @@ class HeatPump:
             if (curve_id := curve_registers.get(entry.unique_id)) is not None:
                 active_regs.add(int(curve_id))
                 active_regs.add(int(CURVE_REFERENCE_IDS[curve_id]))
+                active_regs.update(map(int, CURVE_LIVE_REGISTERS.values()))
                 continue
             if (setting_id := setting_registers.get(entry.unique_id)) is not None:
                 active_regs.add(int(setting_id))

@@ -56,7 +56,9 @@ cooling_end: number.your_cooling_curve_end
 
 The card shows outdoor temperatures from +20 to −20 °C for heating and +20 to +65 °C for cooling. Each design point remains at the outdoor temperature configured on the unit.
 
-Add these optional keys to show live markers and edit the first mixed circuit mode and fixed setpoints. Replace the examples with the IDs of your REMKO entities.
+The pink marker uses the measured outdoor temperature and current HK1 flow target. The card displays how far the controller target is above or below the curve at the same outdoor temperature. In fixed mode it compares with the fixed setpoint.
+
+Add the optional keys below to override those readings, show the red actual temperature marker or edit circuit modes and fixed setpoints. Replace the examples with your REMKO entity IDs.
 
 ```yaml
 outdoor_temperature: sensor.your_outdoor_temperature
@@ -68,7 +70,7 @@ heating_fixed: number.your_hk1_fixed_heating_setpoint
 cooling_fixed: number.your_hk1_fixed_cooling_setpoint
 ```
 
-For the yellow target and red actual markers, use your outdoor temperature and the two **HK1** temperatures. If `HK1 Soll-Temperatur`, `HK1 Ist-Temperatur` or the previously installed heating fixed setpoint is disabled, enable it on the REMKO device page in Home Assistant.
+Enable `HK1 Ist-Temperatur` on the REMKO device page to show the red actual temperature marker. Enable the previously installed heating fixed setpoint there if the entity is disabled and you want to adjust it from the card.
 
 ## PV status, dew point and rolling performance
 
