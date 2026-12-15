@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature, UnitOfTime
+from homeassistant.const import UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
@@ -34,6 +34,7 @@ from .remko_regs import (
     remko_reg_translation,
 )
 from .runtime import RUNTIME_REGISTERS
+from .thermal_power import THERMAL_POWER_ENTITY_KEY
 from .timeprogram_converter import RemkoTimeProgramConverter
 
 _LOGGER = logging.getLogger(__name__)
@@ -107,6 +108,7 @@ async def async_setup_entry(
             HeatPumpCompressorRuntimeSensor(heatpump, config_entry, pump_number)
             for pump_number in RUNTIME_REGISTERS
         )
+        entities.append(HeatPumpAverageThermalPowerSensor(heatpump, config_entry))
 
     for reg_name, reg_data in registers.items():
         reg_type = reg_data[FIELD_REGTYPE]
@@ -384,6 +386,38 @@ class HeatPumpEfficiencySensor(SensorEntity):
     async def async_update(self) -> None:
         """Poll even without MQTT traffic so stale windows become unavailable."""
         self._attr_native_value = self._heatpump.efficiency.value(self._minutes)
+        self._attr_available = self._attr_native_value is not None
+
+
+class HeatPumpAverageThermalPowerSensor(SensorEntity):
+    """Time-weighted thermal power across the rolling three-hour window."""
+
+    _attr_has_entity_name = False
+    _attr_icon = "mdi:chart-line"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_native_unit_of_measurement = UnitOfPower.KILO_WATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_available = False
+
+    def __init__(self, heatpump: HeatPump, config_entry: ConfigEntry) -> None:
+        self._heatpump = heatpump
+        self._attr_unique_id = f"{heatpump.id}_{THERMAL_POWER_ENTITY_KEY}"
+        self._attr_name = (
+            "Thermal power (3 h average)",
+            "Thermische Leistung · 3-Stunden-Mittel",
+        )[heatpump.langid]
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, heatpump.id)},
+            name=config_entry.data.get(CONF_NAME, "Remko Wärmepumpe"),
+            manufacturer="Remko",
+            model=config_entry.data.get(CONF_VER, "WKF"),
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    async def async_update(self) -> None:
+        """Poll the average and remove it when live data is stale."""
+        self._attr_native_value = self._heatpump.thermal_power.value()
         self._attr_available = self._attr_native_value is not None
 
 

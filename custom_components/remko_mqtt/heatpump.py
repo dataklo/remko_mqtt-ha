@@ -42,6 +42,11 @@ from .remko_regs import (
     remko_reg_translation,
 )
 from .runtime import RUNTIME_REGISTERS, CompressorRuntime
+from .thermal_power import (
+    THERMAL_POWER_ENTITY_KEY,
+    THERMAL_POWER_REGISTER,
+    ThermalPowerHistory,
+)
 from .timeprogram_converter import RemkoTimeProgramConverter
 
 _LOGGER = logging.getLogger(__name__)
@@ -99,6 +104,7 @@ class HeatPump:
         self._pending_writes: dict[str, tuple[TemperatureCurve | str | float, asyncio.Event]] = {}
         self.efficiency = EfficiencyHistory()
         self.runtime = CompressorRuntime()
+        self.thermal_power = ThermalPowerHistory()
 
         # MQTT subscriptions
         self._unsub_data: Callable[[], None] | None = None
@@ -157,20 +163,25 @@ class HeatPump:
         }
 
         setting_registers = {}
-        efficiency_ids = set()
-        runtime_registers = {}
+        derived_registers = {}
         if self._model == WKF_120_DUO:
             setting_registers = {
                 f"{self._id}_{name}": self._remko_reg[name][FIELD_REGID]
                 for name in _HC1_SETTING_NAMES
             }
-            efficiency_ids = {
-                f"{self._id}_efficiency_{minutes}" for minutes in EFFICIENCY_WINDOWS
+            derived_registers = {
+                f"{self._id}_efficiency_{minutes}": EFFICIENCY_REGISTERS
+                for minutes in EFFICIENCY_WINDOWS
             }
-            runtime_registers = {
-                f"{self._id}_compressor_runtime_{pump}": registers
-                for pump, registers in RUNTIME_REGISTERS.items()
-            }
+            derived_registers.update(
+                {
+                    f"{self._id}_compressor_runtime_{pump}": registers
+                    for pump, registers in RUNTIME_REGISTERS.items()
+                }
+            )
+            derived_registers[f"{self._id}_{THERMAL_POWER_ENTITY_KEY}"] = (
+                THERMAL_POWER_REGISTER,
+            )
 
         entries = er.async_entries_for_config_entry(ent_reg, self._entry.entry_id)
         for entry in entries:
@@ -184,11 +195,8 @@ class HeatPump:
             if (setting_id := setting_registers.get(entry.unique_id)) is not None:
                 active_regs.add(int(setting_id))
                 continue
-            if entry.unique_id in efficiency_ids:
-                active_regs.update(map(int, EFFICIENCY_REGISTERS))
-                continue
-            if (runtime_dependencies := runtime_registers.get(entry.unique_id)) is not None:
-                active_regs.update(map(int, runtime_dependencies))
+            if (dependencies := derived_registers.get(entry.unique_id)) is not None:
+                active_regs.update(map(int, dependencies))
                 continue
             state_obj = hass.states.get(entry.entity_id)
             if state_obj and (remko_code := state_obj.attributes.get("remko_code")) is not None:
@@ -230,6 +238,7 @@ class HeatPump:
                 self.efficiency.record(json_dict)
                 if not getattr(message, "retain", False):
                     self.runtime.record(json_dict)
+                    self.thermal_power.record(json_dict)
 
             for register_id, value in json_dict.items():
                 if register_id in self._reg_name:
