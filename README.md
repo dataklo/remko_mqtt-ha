@@ -82,7 +82,7 @@ The sensors resume a running cycle after a Home Assistant restart if the compres
 
 On the WKF 120 Duo, the **PV electricity in use** binary sensor shows when REMKO is using PV power. The two PV offsets show the continuous heating and hot water setpoint increases in kelvin. The HK1 dew point is available as a temperature sensor.
 
-The **60-minute** and **120-minute** performance sensors divide heat delivered by electrical energy consumed within the respective recent window. The REMKO counters report whole kWh. The 120-minute value usually varies less at low load. Both sensors need a full window of valid paired measurements after startup or a long gap. Use both in a standard **History Graph** dashboard card.
+The **60-, 120- and 180-minute** performance sensors divide heat delivered by electrical energy consumed within the respective recent window. The 180-minute window matches the three-hour thermal-power average. The REMKO counters report whole kWh, so longer windows usually vary less at low load. Each sensor needs a full window of valid paired measurements after startup or a long gap. You can show all three in a standard **History Graph** dashboard card.
 
 ```yaml
 type: history-graph
@@ -91,6 +91,7 @@ hours_to_show: 24
 entities:
   - sensor.your_performance_60_min
   - sensor.your_performance_120_min
+  - sensor.your_performance_180_min
 ```
 
 ## Three-hour average thermal power

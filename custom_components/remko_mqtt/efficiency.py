@@ -7,7 +7,7 @@ from time import monotonic
 from typing import NamedTuple
 
 EFFICIENCY_REGISTERS = ("5105", "5119")
-EFFICIENCY_WINDOWS = (60, 120)
+EFFICIENCY_WINDOWS = (60, 120, 180)
 
 _SAMPLE_INTERVAL = 30
 _MAX_GAP = 300
