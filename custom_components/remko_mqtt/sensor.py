@@ -1,19 +1,24 @@
 """Module for Remko MQTT sensor integration."""
 
+from dataclasses import dataclass
+from datetime import timedelta
 import logging
 from typing import Any
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
+    SensorExtraStoredData,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import CONF_ID, CONF_NAME, CONF_VER, DOMAIN
 from .efficiency import EFFICIENCY_WINDOWS
@@ -28,6 +33,7 @@ from .remko_regs import (
     get_remko_regs,
     remko_reg_translation,
 )
+from .runtime import RUNTIME_REGISTERS
 from .timeprogram_converter import RemkoTimeProgramConverter
 
 _LOGGER = logging.getLogger(__name__)
@@ -96,6 +102,10 @@ async def async_setup_entry(
         entities.extend(
             HeatPumpEfficiencySensor(heatpump, config_entry, minutes)
             for minutes in EFFICIENCY_WINDOWS
+        )
+        entities.extend(
+            HeatPumpCompressorRuntimeSensor(heatpump, config_entry, pump_number)
+            for pump_number in RUNTIME_REGISTERS
         )
 
     for reg_name, reg_data in registers.items():
@@ -375,3 +385,87 @@ class HeatPumpEfficiencySensor(SensorEntity):
         """Poll even without MQTT traffic so stale windows become unavailable."""
         self._attr_native_value = self._heatpump.efficiency.value(self._minutes)
         self._attr_available = self._attr_native_value is not None
+
+
+@dataclass
+class _CompressorRuntimeRestoreData(SensorExtraStoredData):
+    """Persist the tracking information along with the native sensor state."""
+
+    snapshot: dict[str, Any]
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the runtime data as part of the stored sensor state."""
+        return {**super().as_dict(), "runtime": self.snapshot}
+
+
+class HeatPumpCompressorRuntimeSensor(RestoreSensor):
+    """Elapsed time of the current or most recent compressor run."""
+
+    _attr_has_entity_name = False
+    _attr_icon = "mdi:timer-outline"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+    _attr_should_poll = False
+    _attr_available = False
+
+    def __init__(
+        self, heatpump: HeatPump, config_entry: ConfigEntry, pump_number: int
+    ) -> None:
+        self._heatpump = heatpump
+        self._pump_number = pump_number
+        self._reading: tuple[int | None, bool | None, bool] | None = None
+        prefix, label = (
+            ("HP", "Runtime since start"),
+            ("WP", "Laufzeit seit Start"),
+        )[heatpump.langid]
+        self._attr_name = f"{prefix} {pump_number} · {label}"
+        self._attr_unique_id = f"{heatpump.id}_compressor_runtime_{pump_number}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, heatpump.id)},
+            name=config_entry.data.get(CONF_NAME, "Remko Wärmepumpe"),
+            manufacturer="Remko",
+            model=config_entry.data.get(CONF_VER, "WKF"),
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def extra_restore_state_data(self) -> SensorExtraStoredData:
+        """Read the latest tracking state when Home Assistant saves this entity."""
+        return _CompressorRuntimeRestoreData(
+            self.native_value,
+            self.native_unit_of_measurement,
+            self._heatpump.runtime.snapshot(self._pump_number),
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the run and follow new MQTT data and elapsed time."""
+        await super().async_added_to_hass()
+        stored = await self.async_get_last_extra_data()
+        snapshot = stored.as_dict().get("runtime") if stored is not None else None
+        self._heatpump.runtime.restore(
+            self._pump_number, snapshot if isinstance(snapshot, dict) else None
+        )
+
+        mqtt_event = f"{self._heatpump.domain}_{self._heatpump.id}_msg_rec_event"
+        self.async_on_remove(self.hass.bus.async_listen(mqtt_event, self._refresh))
+        self.async_on_remove(
+            async_track_time_interval(self.hass, self._refresh, timedelta(seconds=15))
+        )
+        self._refresh()
+
+    @callback
+    def _refresh(self, _event: Any = None) -> None:
+        """Write only when the displayed minute or tracking status changes."""
+        minutes, running, estimated = self._heatpump.runtime.reading(self._pump_number)
+        whole_minutes = int(minutes) if minutes is not None else None
+        reading = (whole_minutes, running, estimated)
+        if reading == self._reading:
+            return
+
+        self._reading = reading
+        self._attr_native_value = whole_minutes
+        self._attr_available = whole_minutes is not None and running is not None
+        self._attr_extra_state_attributes = {"running": running, "estimated": estimated}
+        self.async_write_ha_state()

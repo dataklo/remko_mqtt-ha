@@ -72,6 +72,12 @@ cooling_fixed: number.your_hk1_fixed_cooling_setpoint
 
 Enable `HK1 Ist-Temperatur` on the REMKO device page to show the red actual temperature marker. Enable the previously installed heating fixed setpoint there if the entity is disabled and you want to adjust it from the card.
 
+## Compressor cycle runtime
+
+The WKF 120 Duo has a runtime sensor in minutes for each compressor. It starts at the compressor's next observed start and holds the last duration after it stops. Add both entities to a dashboard or a history graph to compare the two units. Use the existing defrost status to identify defrost periods.
+
+The sensors resume a running cycle after a Home Assistant restart if the compressor status and start counter confirm the same cycle. The `estimated` attribute is set when the start was first received mid-cycle or when only part of the duration was observed. After a loss of MQTT data, the sensors wait for fresh readings.
+
 ## PV status, dew point and rolling performance
 
 On the WKF 120 Duo, the **PV electricity in use** binary sensor shows when REMKO is using PV power. The two PV offsets show the continuous heating and hot water setpoint increases in kelvin. The HK1 dew point is available as a temperature sensor.

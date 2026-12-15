@@ -41,6 +41,7 @@ from .remko_regs import (
     get_remko_regs,
     remko_reg_translation,
 )
+from .runtime import RUNTIME_REGISTERS, CompressorRuntime
 from .timeprogram_converter import RemkoTimeProgramConverter
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,6 +98,7 @@ class HeatPump:
         self._register_locks: dict[str, asyncio.Lock] = {}
         self._pending_writes: dict[str, tuple[TemperatureCurve | str | float, asyncio.Event]] = {}
         self.efficiency = EfficiencyHistory()
+        self.runtime = CompressorRuntime()
 
         # MQTT subscriptions
         self._unsub_data: Callable[[], None] | None = None
@@ -156,6 +158,7 @@ class HeatPump:
 
         setting_registers = {}
         efficiency_ids = set()
+        runtime_registers = {}
         if self._model == WKF_120_DUO:
             setting_registers = {
                 f"{self._id}_{name}": self._remko_reg[name][FIELD_REGID]
@@ -163,6 +166,10 @@ class HeatPump:
             }
             efficiency_ids = {
                 f"{self._id}_efficiency_{minutes}" for minutes in EFFICIENCY_WINDOWS
+            }
+            runtime_registers = {
+                f"{self._id}_compressor_runtime_{pump}": registers
+                for pump, registers in RUNTIME_REGISTERS.items()
             }
 
         entries = er.async_entries_for_config_entry(ent_reg, self._entry.entry_id)
@@ -179,6 +186,9 @@ class HeatPump:
                 continue
             if entry.unique_id in efficiency_ids:
                 active_regs.update(map(int, EFFICIENCY_REGISTERS))
+                continue
+            if (runtime_dependencies := runtime_registers.get(entry.unique_id)) is not None:
+                active_regs.update(map(int, runtime_dependencies))
                 continue
             state_obj = hass.states.get(entry.entity_id)
             if state_obj and (remko_code := state_obj.attributes.get("remko_code")) is not None:
@@ -218,6 +228,8 @@ class HeatPump:
             json_dict = json.loads(message.payload.strip()).get("values", {})
             if self._model == WKF_120_DUO:
                 self.efficiency.record(json_dict)
+                if not getattr(message, "retain", False):
+                    self.runtime.record(json_dict)
 
             for register_id, value in json_dict.items():
                 if register_id in self._reg_name:
