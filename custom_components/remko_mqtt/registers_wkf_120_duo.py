@@ -19,6 +19,9 @@ WKF_120_DUO_REGISTERS = {
     "hc1_dewpoint_control": ("1271", "sensor_mode", "", "", "", "", False),
     "circulation_enabled": ("1274", "sensor_mode", "", "", "", "", False),
     "hc1_room_device": ("1285", "sensor_mode", "", "", "", "", False),
+    "hc1_room_temperature_influence": (
+        "1286", "sensor_percent_inp", "%", 0, 60, "", True,
+    ),
     "timeprogram_circ": ("1555", "timeprogram", "", "", "", "", False),
     "storage_tank_type": ("1561", "sensor_mode", "", "", "", "", False),
     "heating_power_limit_reduced": (

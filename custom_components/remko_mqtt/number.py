@@ -134,7 +134,7 @@ def _async_enable_legacy_heating_setpoint(
 
 
 class HeatPumpNumber(NumberEntity):
-    """Number entity for Remko heat pump temperature input registers."""
+    """Number entity for writable Remko heat pump registers."""
 
     _attr_has_entity_name = False
     _attr_available = True
@@ -172,8 +172,8 @@ class HeatPumpNumber(NumberEntity):
         # Register metadata
         self._reg_name = reg_name
         self._reg_id = reg_id
-        self._fixed_temperature = reg_type == _FIXED_TEMPERATURE_TYPE
-        if self._fixed_temperature:
+        self._confirmed_setting = heatpump.is_hc1_setting(reg_name)
+        if self._confirmed_setting:
             self._attr_entity_category = EntityCategory.CONFIG
 
         # Set entity registry enabled default based on active flag
@@ -233,8 +233,8 @@ class HeatPumpNumber(NumberEntity):
         _LOGGER.debug("Updating number entity state for %s", self._reg_name)
         value = self._heatpump.get_value(self._reg_id)
 
-        if self._fixed_temperature:
-            self._attr_native_value = self._confirmed_fixed_value(value)
+        if self._confirmed_setting:
+            self._attr_native_value = self._confirmed_number_value(value)
             return
 
         if value is None:
@@ -250,8 +250,8 @@ class HeatPumpNumber(NumberEntity):
         _LOGGER.debug("MQTT event received for %s", self._reg_name)
         value = self._heatpump.get_value(self._reg_id)
 
-        if self._fixed_temperature:
-            value = self._confirmed_fixed_value(value)
+        if self._confirmed_setting:
+            value = self._confirmed_number_value(value)
         elif value is None:
             _LOGGER.debug("Could not retrieve value for %s", self._reg_name)
             return
@@ -266,9 +266,9 @@ class HeatPumpNumber(NumberEntity):
         _LOGGER.debug("Setting value for %s to %s", self._reg_name, value)
 
         current = self._heatpump.get_value(self._reg_id)
-        if self._fixed_temperature:
-            if self._confirmed_fixed_value(current) is None:
-                raise HomeAssistantError("Wait for the current fixed setpoint from the heat pump.")
+        if self._confirmed_setting:
+            if self._confirmed_number_value(current) is None:
+                raise HomeAssistantError("Wait for the current setting from the heat pump.")
             if (
                 not self._attr_native_min_value <= value <= self._attr_native_max_value
                 or value % 1
@@ -288,7 +288,7 @@ class HeatPumpNumber(NumberEntity):
         _LOGGER.info("Value sent for %s: %s", self._reg_name, value)
 
     @staticmethod
-    def _confirmed_fixed_value(value: Any) -> float | None:
+    def _confirmed_number_value(value: Any) -> float | None:
         """Leave the state unknown until this register has a numeric reading."""
         return value if isinstance(value, (int, float)) else None
 

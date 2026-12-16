@@ -37,6 +37,7 @@ from .efficiency import (
     external_power_sensor,
 )
 from .remko_regs import (
+    FIELD_FACTOR,
     FIELD_MAXVALUE,
     FIELD_MINVALUE,
     FIELD_REGID,
@@ -63,7 +64,11 @@ _WATCHDOG_CHECK_INTERVAL = timedelta(minutes=1)
 _MQTT_SLEEP_DURATION = 5  # seconds
 _REGISTER_WRITE_TIMEOUT = 12  # seconds
 _HC1_MODE_NAMES = {"hc1_heating_control_mode", "hc1_cooling_control_mode"}
-_HC1_SETTING_NAMES = _HC1_MODE_NAMES | {"fixed_temp_req", "hc1_cooling_fixed_temp"}
+_HC1_SETTING_NAMES = _HC1_MODE_NAMES | {
+    "fixed_temp_req",
+    "hc1_cooling_fixed_temp",
+    "hc1_room_temperature_influence",
+}
 _HC1_MODE_VALUES = {0: "curve", 1: "fixed"}
 
 
@@ -149,6 +154,10 @@ class HeatPump:
     def hpstate(self) -> dict[str, Any]:
         """Return current heat pump state."""
         return self._hpstate
+
+    def is_hc1_setting(self, reg_name: str) -> bool:
+        """Return whether this model confirms writes for this HK1 setting."""
+        return self._model == WKF_120_DUO and reg_name in _HC1_SETTING_NAMES
 
     # --- Internal & Public Methods ---
 
@@ -298,7 +307,9 @@ class HeatPump:
     def _update_hpstate(self, reg_id: str, value: str) -> None:
         """Update heat pump state with converted register value."""
         _LOGGER.debug("[%s] Register %s: %s", self._id, reg_id, value)
-        reg_type = self._remko_reg[self._reg_name[reg_id]][1]
+        reg_name = self._reg_name[reg_id]
+        register = self._remko_reg[reg_name]
+        reg_type = register[FIELD_REGTYPE]
 
         if reg_type == "curve":
             self._hpstate[reg_id] = TemperatureCurve.from_wire(reg_id, value)
@@ -321,17 +332,24 @@ class HeatPump:
             "sensor_num_signed",
             "sensor_percent_inp",
         ):
+            confirmed_setting = self.is_hc1_setting(reg_name)
             if (
-                reg_id not in self._reg_time
+                confirmed_setting
+                or reg_id not in self._reg_time
                 or time.time() - self._reg_time[reg_id] > self._freq
             ):
-                factor = self._remko_reg[self._reg_name[reg_id]][5]
+                factor = register[FIELD_FACTOR]
                 if factor == "" or factor is None:
                     factor = 1
                 raw = int(value, 16)
                 if reg_type == "sensor_num_signed" and raw >= 0x8000:
                     raw -= 0x10000
-                self._hpstate[reg_id] = raw * factor
+                decoded = raw * factor
+                if confirmed_setting and not (
+                    register[FIELD_MINVALUE] <= decoded <= register[FIELD_MAXVALUE]
+                ):
+                    raise ValueError("HK1 setting outside its register range")
+                self._hpstate[reg_id] = decoded
                 self._reg_time[reg_id] = time.time()
         elif reg_type in (
             "sensor_temp", "sensor_temp_inp", "sensor_fixed_temp_inp", "curve_reference"
@@ -352,7 +370,7 @@ class HeatPump:
             else:
                 self._hpstate[reg_id] = remko_reg_translation[f"opmode{raw}"][self._langid]
         elif reg_type == "select_input":
-            self._hpstate[reg_id] = self._get_select_mode(self._reg_name[reg_id], value)
+            self._hpstate[reg_id] = self._get_select_mode(reg_name, value)
         elif reg_type == "binary_sensor":
             self._hpstate[reg_id] = f"{int(value, 16):02X}"
 
@@ -487,7 +505,7 @@ class HeatPump:
 
     async def async_set_hc1_setting(self, reg_name: str, value: int | float) -> None:
         """Write a first mixed circuit setting with device confirmation."""
-        if self._model != WKF_120_DUO or reg_name not in _HC1_SETTING_NAMES:
+        if not self.is_hc1_setting(reg_name):
             raise HomeAssistantError("This setting is only available for the WKF 120 Duo.")
 
         register = self._remko_reg[reg_name]

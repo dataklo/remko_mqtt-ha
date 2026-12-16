@@ -117,6 +117,10 @@ remko_reg_translation = {
     "hc1_return_temp": ["HC1 Return temp.", "HK1 Rücklauftemp."],
     "hc1_room_climate": ["HC1 Room climate", "HK1 Raumklima"],
     "hc1_room_device": ["HC1 Room control", "HK1 Raumgerät"],
+    "hc1_room_temperature_influence": [
+        "HC1 Room temperature influence",
+        "HK1 Raumtemperatureinfluss",
+    ],
     "hc1_room_humidity": ["HC1 Actual humidity", "HK1 Raum Luftfeuchte"],
     "hc1_room_target_temp": ["HC1 Target room temp.", "HK1 Raum Soll-Temp."],
     "hc1_room_temp": ["HC1 Actual room temp.", "HK1 Raum Ist-Temp."],
