@@ -30,7 +30,12 @@ from .curve import (
     TemperatureCurve,
     curve_point_key,
 )
-from .efficiency import EFFICIENCY_REGISTERS, EFFICIENCY_WINDOWS, EfficiencyHistory
+from .efficiency import (
+    EFFICIENCY_WINDOWS,
+    EfficiencyHistory,
+    PowerEfficiencyHistory,
+    external_power_sensor,
+)
 from .remko_regs import (
     FIELD_MAXVALUE,
     FIELD_MINVALUE,
@@ -103,7 +108,9 @@ class HeatPump:
         self._active_regs = [5001]
         self._register_locks: dict[str, asyncio.Lock] = {}
         self._pending_writes: dict[str, tuple[TemperatureCurve | str | float, asyncio.Event]] = {}
-        self.efficiency = EfficiencyHistory()
+        self.efficiency: EfficiencyHistory | PowerEfficiencyHistory = EfficiencyHistory()
+        self._efficiency_power_sensor: str | None = None
+        self._configure_efficiency(entry)
         self.runtime = CompressorRuntime()
         self.thermal_power = ThermalPowerHistory()
 
@@ -171,7 +178,7 @@ class HeatPump:
                 for name in _HC1_SETTING_NAMES
             }
             derived_registers = {
-                f"{self._id}_efficiency_{minutes}": EFFICIENCY_REGISTERS
+                f"{self._id}_efficiency_{minutes}": self.efficiency.registers
                 for minutes in EFFICIENCY_WINDOWS
             }
             derived_registers.update(
@@ -254,8 +261,10 @@ class HeatPump:
 
             self._last_time = time.time()
             if self._model == WKF_120_DUO:
-                self.efficiency.record(json_dict)
-                if not getattr(message, "retain", False):
+                retained = getattr(message, "retain", False)
+                if not retained or self._efficiency_power_sensor is None:
+                    self.efficiency.record(json_dict)
+                if not retained:
                     self.runtime.record(json_dict)
                     self.thermal_power.record(json_dict)
 
@@ -367,18 +376,19 @@ class HeatPump:
 
     async def setup_mqtt(self) -> None:
         """Initialize MQTT subscriptions and watchdog."""
-        self._unsub_data = await mqtt.async_subscribe(
-            self._hass,
-            self._data_topic,
-            self.message_received,
-        )
-        self._unsub_cmd = await mqtt.async_subscribe(
-            self._hass,
-            self._cmd_topic,
-            self.message_received,
-        )
-
-        self._hass.async_create_task(self.watchdog())
+        if self._unsub_data is None or self._unsub_cmd is None:
+            await self.remove_mqtt()
+            try:
+                self._unsub_data = await mqtt.async_subscribe(
+                    self._hass, self._data_topic, self.message_received
+                )
+                self._unsub_cmd = await mqtt.async_subscribe(
+                    self._hass, self._cmd_topic, self.message_received
+                )
+            except (Exception, asyncio.CancelledError):
+                await self.remove_mqtt()
+                raise
+            await self.watchdog()
 
         await asyncio.sleep(_MQTT_SLEEP_DURATION)
         self._hass.bus.fire(f"{self._domain}_{self._id}_msg_rec_event", {})
@@ -397,6 +407,21 @@ class HeatPump:
         self._unsub_cmd = None
         self._watchdog_unsub = None
 
+    def _configure_efficiency(self, entry: ConfigEntry) -> None:
+        """Start a fresh efficiency window when its electrical source changes."""
+        power_sensor = (
+            external_power_sensor(self._hass, entry) if self._model == WKF_120_DUO else None
+        )
+        if power_sensor == self._efficiency_power_sensor:
+            return
+
+        self._efficiency_power_sensor = power_sensor
+        self.efficiency = (
+            PowerEfficiencyHistory(self._hass, power_sensor)
+            if power_sensor
+            else EfficiencyHistory()
+        )
+
     async def update_config(self, entry: ConfigEntry) -> None:
         """Update configuration from config entry."""
         await self.remove_mqtt()
@@ -413,6 +438,7 @@ class HeatPump:
 
         self._model = entry.options.get(CONF_MODEL, entry.data.get(CONF_MODEL, "wkf"))
         self._remko_reg = get_remko_regs(self._model)
+        self._configure_efficiency(entry)
 
         _LOGGER.debug(
             "Heat pump %s configured with MQTT node: %s, language: %s",

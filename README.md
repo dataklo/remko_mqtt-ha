@@ -94,6 +94,12 @@ entities:
   - sensor.your_performance_180_min
 ```
 
+### External power meter for the performance factor
+
+Open **Settings → Devices & services → Remko MQTT → Configure** (**Einstellungen → Geräte & Dienste → Remko MQTT → Konfigurieren**). In **External electrical power sensor for performance factor** (**Externer Stromleistungssensor für Arbeitszahl**), select your meter's live power entity in **W** or **kW** and save. For example, select the Victron entity `sensor.heizung_leistung`. An enabled entity with that ID is picked up by default. Select your own entity if it has a different ID. Clear the selection and save to use the REMKO energy counters.
+
+With an external meter selected, the existing **Arbeitszahl (60/120/180 min)** entities integrate REMKO thermal power and the selected electrical power over the same time window. Use a meter that covers the electrical loads you want included, such as the heat pumps, circulation pumps and electric heater. After startup, a source change, an unavailable meter, or a gap of more than five minutes in thermal-power readings, each sensor needs a new complete window. The selected meter stays the source during an outage.
+
 ## Three-hour average thermal power
 
 For the WKF 120 Duo, the **Thermal power (3 h average)** sensor weights the thermal power reported by REMKO by time. It includes intervals with a reported value of 0 kW, such as a compressor stop. The sensor shows a value after three hours of continuous measurements and starts a fresh window after Home Assistant restarts or a longer MQTT gap. Add it to a dashboard tile or a history graph to follow how average heat output changes.

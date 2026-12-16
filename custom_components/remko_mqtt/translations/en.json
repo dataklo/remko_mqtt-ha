@@ -38,9 +38,13 @@
           "model": "Heat Pump Model",
           "mqtt_node": "MQTT Node Name",
           "language": "Language",
-          "freq": "Maximum Update Interval (in seconds)"
+          "freq": "Maximum Update Interval (in seconds)",
+          "efficiency_power_sensor": "External electrical power sensor for performance factor"
         },
-        "title": "Options"
+        "title": "Options",
+        "data_description": {
+          "efficiency_power_sensor": "Electrical power in W or kW for the WKF 120 Duo. Clear the selection to use the REMKO energy counters."
+        }
       }
     }
   }

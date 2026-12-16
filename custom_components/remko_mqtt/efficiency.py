@@ -1,12 +1,26 @@
-"""Rolling performance factors from paired REMKO energy counters."""
+"""Rolling performance factors from REMKO heat and electrical energy."""
 
 from collections import deque
 from collections.abc import Mapping
+from math import isfinite
 import re
 from time import monotonic
 from typing import NamedTuple
 
-EFFICIENCY_REGISTERS = ("5105", "5119")
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfPower
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from .const import CONF_EFFICIENCY_POWER
+from .thermal_power import (
+    POWER_MAX_GAP_SECONDS,
+    THERMAL_POWER_REGISTER,
+    PowerHistory,
+    thermal_power_watts,
+)
+
+DEFAULT_POWER_SENSOR = "sensor.heizung_leistung"
 EFFICIENCY_WINDOWS = (60, 120, 180)
 
 _SAMPLE_INTERVAL = 30
@@ -22,7 +36,9 @@ class _EnergySample(NamedTuple):
 
 
 class EfficiencyHistory:
-    """Track complete windows of unbroken, paired readings in memory."""
+    """Track complete windows of paired REMKO energy counters."""
+
+    registers = ("5105", "5119")
 
     def __init__(self) -> None:
         self._samples: deque[_EnergySample] = deque()
@@ -30,7 +46,7 @@ class EfficiencyHistory:
 
     def record(self, values: Mapping[str, str]) -> None:
         """Record both counters from the same message in whole kWh."""
-        electric_raw, heat_raw = (values.get(reg) for reg in EFFICIENCY_REGISTERS)
+        electric_raw, heat_raw = (values.get(reg) for reg in self.registers)
         if not (
             isinstance(electric_raw, str)
             and _COUNTER_VALUE.fullmatch(electric_raw)
@@ -80,3 +96,76 @@ class EfficiencyHistory:
         if electricity <= 0:
             return None
         return round((current.heat - baseline.heat) / electricity, 2)
+
+
+def external_power_sensor(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
+    """Use a configured meter or recognize the default meter on existing installs."""
+    configured = entry.options.get(
+        CONF_EFFICIENCY_POWER, entry.data.get(CONF_EFFICIENCY_POWER)
+    )
+    if configured is not None:
+        return configured or None
+
+    if hass.states.get(DEFAULT_POWER_SENSOR) is not None:
+        return DEFAULT_POWER_SENSOR
+    default_entry = er.async_get(hass).async_get(DEFAULT_POWER_SENSOR)
+    if default_entry is not None and not default_entry.disabled:
+        return DEFAULT_POWER_SENSOR
+    return None
+
+
+class PowerEfficiencyHistory:
+    """Integrate REMKO thermal power and the selected electrical meter."""
+
+    registers = (THERMAL_POWER_REGISTER,)
+
+    def __init__(self, hass: HomeAssistant, entity_id: str) -> None:
+        self._hass = hass
+        self._entity_id = entity_id
+        self._electricity = PowerHistory()
+        self._heat = PowerHistory()
+
+    def _electrical_watts(self) -> float | None:
+        state = self._hass.states.get(self._entity_id)
+        if state is None:
+            return None
+        unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        if unit not in (UnitOfPower.WATT, UnitOfPower.KILO_WATT):
+            return None
+        try:
+            watts = float(state.state) * (1000 if unit == UnitOfPower.KILO_WATT else 1)
+        except (TypeError, ValueError):
+            return None
+        return watts if isfinite(watts) and watts >= 0 else None
+
+    def record(self, values: Mapping[str, str]) -> None:
+        """Sample the electrical meter at each valid live thermal reading."""
+        if (heat := thermal_power_watts(values)) is None:
+            return
+        electricity = self._electrical_watts()
+        if electricity is None:
+            self._electricity.clear()
+            self._heat.clear()
+            return
+
+        now = monotonic()
+        self._electricity.record(electricity, now)
+        self._heat.record(heat, now)
+
+    def value(self, minutes: int) -> float | None:
+        """Return heat energy divided by electrical energy over the same window."""
+        end = self._electricity.last_seen
+        if end is None or monotonic() - end > POWER_MAX_GAP_SECONDS:
+            return None
+
+        if self._electrical_watts() is None:
+            self._electricity.clear()
+            self._heat.clear()
+            return None
+
+        electricity = self._electricity.energy(minutes * 60, end)
+        heat = self._heat.energy(minutes * 60, end)
+        if heat is None or electricity is None or electricity <= 0:
+            return None
+        ratio = heat / electricity
+        return round(ratio, 2) if isfinite(ratio) else None

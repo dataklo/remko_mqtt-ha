@@ -38,9 +38,13 @@
           "model": "Wärmepumpen Modell",
           "mqtt_node": "MQTT Nodename",
           "language": "Sprache",
-          "freq": "Maximaler Aktualisierungsintervall (in Sek.)"
+          "freq": "Maximaler Aktualisierungsintervall (in Sek.)",
+          "efficiency_power_sensor": "Externer Stromleistungssensor für Arbeitszahl"
         },
-        "title": "Optionen"
+        "title": "Optionen",
+        "data_description": {
+          "efficiency_power_sensor": "Elektrische Leistung in W oder kW für die WKF 120 Duo. Auswahl leeren, um die REMKO-Energiezähler zu verwenden."
+        }
       }
     }
   },

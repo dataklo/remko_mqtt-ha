@@ -82,7 +82,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.async_create_task(heatpump.setup_mqtt())
     else:
         # Wait for hass to start and then setup mqtt
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, handle_hass_started)
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, handle_hass_started)
+        )
 
     async def handle_update_timeprogram(service_call):
         try:
@@ -130,7 +132,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         worker: RemkoWorker = hass.data[DOMAIN]
-        worker.remove_entry(entry)
+        await worker.remove_entry(entry)
         if worker.is_idle():
             # also remove worker if not used by any entry any more
             hass.data.pop(DOMAIN, None)
@@ -178,14 +180,16 @@ class RemkoWorker:
         )
         return heatpump
 
-    def remove_entry(self, config_entry: ConfigEntry) -> None:
-        """Remove entry if present."""
+    async def remove_entry(self, config_entry: ConfigEntry) -> None:
+        """Remove the heat pump and its subscriptions."""
+        heatpump_id = config_entry.data[CONF_ID]
+        heatpump = self._heatpumps.pop(heatpump_id, None)
+        if heatpump is not None:
+            await heatpump.remove_mqtt()
         self._hass.bus.fire(
             f"{DOMAIN}_changed",
-            {"action": "remove", "heatpump": config_entry.data[CONF_ID]},
+            {"action": "remove", "heatpump": heatpump_id},
         )
-        # pop safely to avoid KeyError
-        self._heatpumps.pop(config_entry.data[CONF_ID], None)
 
     async def update_heatpump_entry(self, config_entry: ConfigEntry) -> None:
         """Update heatpump configuration and restart MQTT setup."""

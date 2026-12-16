@@ -12,6 +12,7 @@ from homeassistant.helpers import config_validation as cv, selector
 
 from .const import (
     AVAILABLE_LANGUAGES,
+    CONF_EFFICIENCY_POWER,
     CONF_FREQ,
     CONF_ID,
     CONF_LANGUAGE,
@@ -19,6 +20,7 @@ from .const import (
     CONF_MQTT_NODE,
     DOMAIN,
 )
+from .efficiency import external_power_sensor
 from .remko_regs import WKF, WKF_120_DUO, WSP
 
 _LOGGER = logging.getLogger(__name__)
@@ -191,6 +193,18 @@ class OptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
         """Handle options step."""
+        power_sensor = (
+            external_power_sensor(self.hass, self.config_entry)
+            if user_input is None
+            else user_input.get(CONF_EFFICIENCY_POWER)
+        )
+        power_field = vol.Optional(
+            CONF_EFFICIENCY_POWER,
+            description={"suggested_value": power_sensor} if power_sensor else None,
+        )
+        power_selector = selector.EntitySelector(
+            selector.EntitySelectorConfig(filter={"domain": "sensor"})
+        )
         data_schema = vol.Schema(
             {
                 vol.Required(
@@ -218,6 +232,7 @@ class OptionsFlow(config_entries.OptionsFlow):
                 vol.Required(
                     CONF_FREQ, default=self.config_entry.data.get(CONF_FREQ)
                 ): cv.positive_int,
+                power_field: power_selector,
             }
         )
 
@@ -246,6 +261,7 @@ class OptionsFlow(config_entries.OptionsFlow):
                     ),
                 ),
                 vol.Required(CONF_FREQ, default=user_input[CONF_FREQ]): cv.positive_int,
+                power_field: power_selector,
             }
         )
 
@@ -295,6 +311,7 @@ class OptionsFlow(config_entries.OptionsFlow):
                 CONF_MQTT_NODE: prefix,
                 CONF_LANGUAGE: user_input[CONF_LANGUAGE],
                 CONF_FREQ: user_input[CONF_FREQ],
+                CONF_EFFICIENCY_POWER: user_input.get(CONF_EFFICIENCY_POWER) or "",
             }
 
             self.hass.config_entries.async_update_entry(
