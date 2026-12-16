@@ -96,6 +96,7 @@ class HeatPump:
         self._reg_name: dict[str, str] = {}
         self._hpstate: dict[str, Any] = {}
         self._reg_time: dict[str, float] = {}
+        self._invalid_registers: set[str] = set()
         self._build_reverse_lookup()
 
         # Active registries
@@ -212,12 +213,7 @@ class HeatPump:
     async def message_received(self, message) -> None:
         """Handle new MQTT messages."""
         _LOGGER.debug("[%s] MQTT message received: topic=%s", self._id, message.topic)
-        try:
-            await self._process_message(message)
-        except ValueError:
-            _LOGGER.error(
-                "MQTT payload could not be parsed as JSON: %s", message.payload
-            )
+        await self._process_message(message)
 
     async def _process_message(self, message) -> None:
         """Process MQTT message by topic."""
@@ -232,8 +228,31 @@ class HeatPump:
 
         # Process data from heat pump
         if message.topic == self._data_topic:
+            try:
+                payload = json.loads(message.payload)
+            except json.JSONDecodeError as err:
+                _LOGGER.warning(
+                    "[%s] Ignoring malformed MQTT JSON at line %s, column %s: %s",
+                    self._id,
+                    err.lineno,
+                    err.colno,
+                    err.msg,
+                )
+                return
+            except (TypeError, UnicodeDecodeError):
+                _LOGGER.warning("[%s] Ignoring unreadable MQTT payload", self._id)
+                return
+            if not isinstance(payload, dict):
+                _LOGGER.warning("[%s] Ignoring MQTT message without a JSON object", self._id)
+                return
+            json_dict = payload.get("values", {})
+            if not isinstance(json_dict, dict):
+                _LOGGER.warning(
+                    "[%s] Ignoring MQTT message with an invalid values object", self._id
+                )
+                return
+
             self._last_time = time.time()
-            json_dict = json.loads(message.payload.strip()).get("values", {})
             if self._model == WKF_120_DUO:
                 self.efficiency.record(json_dict)
                 if not getattr(message, "retain", False):
@@ -241,8 +260,21 @@ class HeatPump:
                     self.thermal_power.record(json_dict)
 
             for register_id, value in json_dict.items():
-                if register_id in self._reg_name:
+                if register_id not in self._reg_name:
+                    continue
+                try:
                     self._update_hpstate(register_id, value)
+                except (IndexError, KeyError, TypeError, ValueError) as err:
+                    if register_id not in self._invalid_registers:
+                        _LOGGER.warning(
+                            "[%s] Ignoring invalid MQTT value for register %s (%s)",
+                            self._id,
+                            register_id,
+                            type(err).__name__,
+                        )
+                        self._invalid_registers.add(register_id)
+                else:
+                    self._invalid_registers.discard(register_id)
 
             # Check if all registries have been send. Else resend request.
             active_regs_str = {str(reg) for reg in self._active_regs}
@@ -270,8 +302,8 @@ class HeatPump:
                 reg_id not in self._reg_time
                 or time.time() - self._reg_time[reg_id] > self._freq
             ):
-                self._reg_time[reg_id] = time.time()
                 self._hpstate[reg_id] = int(value, 16) * 100
+                self._reg_time[reg_id] = time.time()
         elif reg_type in (
             "sensor_en",
             "sensor_counter",
@@ -284,7 +316,6 @@ class HeatPump:
                 reg_id not in self._reg_time
                 or time.time() - self._reg_time[reg_id] > self._freq
             ):
-                self._reg_time[reg_id] = time.time()
                 factor = self._remko_reg[self._reg_name[reg_id]][5]
                 if factor == "" or factor is None:
                     factor = 1
@@ -292,6 +323,7 @@ class HeatPump:
                 if reg_type == "sensor_num_signed" and raw >= 0x8000:
                     raw -= 0x10000
                 self._hpstate[reg_id] = raw * factor
+                self._reg_time[reg_id] = time.time()
         elif reg_type in (
             "sensor_temp", "sensor_temp_inp", "sensor_fixed_temp_inp", "curve_reference"
         ):
@@ -300,9 +332,9 @@ class HeatPump:
                 or reg_id not in self._reg_time
                 or time.time() - self._reg_time[reg_id] > self._freq
             ):
-                self._reg_time[reg_id] = time.time()
                 raw = int(value, 16)
                 self._hpstate[reg_id] = (raw - 0x10000 if raw >= 0x8000 else raw) / 10.0
+                self._reg_time[reg_id] = time.time()
         elif reg_type == "sensor_mode":
             raw = int(value, 16)
             if self._model == WKF_120_DUO and reg_id in WKF_120_DUO_MODE_VALUES:
