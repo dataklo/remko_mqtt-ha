@@ -36,6 +36,7 @@ from .efficiency import (
     PowerEfficiencyHistory,
     external_power_sensor,
 )
+from .recorder_history import async_restore_recorded_history
 from .remko_regs import (
     FIELD_FACTOR,
     FIELD_MAXVALUE,
@@ -465,6 +466,11 @@ class HeatPump:
             self._langid,
         )
 
+        if self._model == WKF_120_DUO:
+            await async_restore_recorded_history(
+                self._hass, self._id, self.thermal_power, self.efficiency,
+                self._efficiency_power_sensor,
+            )
         await self.setup_mqtt()
         await self.mqtt_keep_alive()
 

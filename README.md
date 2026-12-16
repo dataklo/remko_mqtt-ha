@@ -82,7 +82,7 @@ The sensors resume a running cycle after a Home Assistant restart if the compres
 
 On the WKF 120 Duo, the **PV electricity in use** binary sensor shows when REMKO is using PV power. The two PV offsets show the continuous heating and hot water setpoint increases in kelvin. The HK1 dew point is available as a temperature sensor.
 
-The **60-, 120- and 180-minute** performance sensors divide heat delivered by electrical energy consumed within the respective recent window. The 180-minute window matches the three-hour thermal-power average. The REMKO counters report whole kWh, so longer windows usually vary less at low load. Each sensor needs a full window of valid paired measurements after startup or a long gap. You can show all three in a standard **History Graph** dashboard card.
+The **60-, 120- and 180-minute** performance sensors divide heat delivered by electrical energy consumed within the respective recent window. The 180-minute window matches the three-hour thermal-power average. The REMKO counters report whole kWh, so longer windows usually vary less at low load. Each sensor needs a full window of valid paired measurements. The integration can fill this window from Home Assistant's Recorder when the source sensors were recorded. You can show all three in a standard **History Graph** dashboard card.
 
 ```yaml
 type: history-graph
@@ -98,11 +98,11 @@ entities:
 
 Open **Settings → Devices & services → Remko MQTT → Configure** (**Einstellungen → Geräte & Dienste → Remko MQTT → Konfigurieren**). In **External electrical power sensor for performance factor** (**Externer Stromleistungssensor für Arbeitszahl**), select your meter's live power entity in **W** or **kW** and save. For example, select the Victron entity `sensor.heizung_leistung`. An enabled entity with that ID is picked up by default. Select your own entity if it has a different ID. Clear the selection and save to use the REMKO energy counters.
 
-With an external meter selected, the existing **Arbeitszahl (60/120/180 min)** entities integrate REMKO thermal power and the selected electrical power over the same time window. Use a meter that covers the electrical loads you want included, such as the heat pumps, circulation pumps and electric heater. After startup, a source change, an unavailable meter, or a gap of more than five minutes in thermal-power readings, each sensor needs a new complete window. The selected meter stays the source during an outage.
+With an external meter selected, the existing **Arbeitszahl (60/120/180 min)** entities integrate REMKO thermal power and the selected electrical power over the same time window. Use a meter that covers the electrical loads you want included, such as the heat pumps, circulation pumps and electric heater. For the Recorder history to be available, enable the REMKO instantaneous thermal-power sensor and record it along with the selected electrical-power sensor. In REMKO counter mode, record the electrical and thermal energy counters.
 
 ## Three-hour average thermal power
 
-For the WKF 120 Duo, the **Thermal power (3 h average)** sensor reports the time-weighted average of REMKO thermal power in watts. It includes intervals with a reported value of 0 W, such as a compressor stop. The sensor shows a value after three hours of continuous measurements and starts a fresh window after Home Assistant restarts or a longer MQTT gap. Add it to a dashboard tile or a history graph to follow how average heat output changes.
+For the WKF 120 Duo, the **Thermal power (3 h average)** sensor reports the time-weighted average of REMKO thermal power in watts. It includes intervals with a reported value of 0 W, such as a compressor stop. After a restart, the integration uses the last three hours of recorded thermal-power readings and continues with live MQTT. A complete window is required. An unavailable source or Recorder gap longer than five minutes limits the history used. Add it to a dashboard tile or a history graph to follow how average heat output changes.
 
 # Configuration
 This integration can be configured through the Home Assistant UI. From the Devices & Services page click 'Add Integration' and search for 'Remko MQTT Integration (dataklo)'. Select **WKF 120 Duo** for that model. It uses the WKF register map.

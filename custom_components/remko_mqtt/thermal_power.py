@@ -1,7 +1,7 @@
 """Time-weighted power samples and the REMKO thermal-power average."""
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from itertools import islice
 import re
 from time import monotonic
@@ -36,6 +36,12 @@ class PowerHistory:
         """Start a new window after a missing sample or source change."""
         self._changes.clear()
         self.last_seen = None
+
+    def restore(self, changes: Iterable[tuple[float, float]], end: float) -> None:
+        """Restore the continuous tail of recorded power states."""
+        self._changes.clear()
+        self._changes.extend(changes)
+        self.last_seen = end if self._changes else None
 
     def record(self, power: float, now: float) -> None:
         """Record a power reading in watts at a monotonic timestamp."""
@@ -85,6 +91,10 @@ class ThermalPowerHistory:
         """Record a valid thermal power reading."""
         if (power := thermal_power_watts(values)) is not None:
             self._history.record(power, monotonic())
+
+    def restore(self, changes: Iterable[tuple[float, float]], end: float) -> None:
+        """Seed the window from previously recorded thermal power."""
+        self._history.restore(changes, end)
 
     def value(self) -> int | None:
         """Return the rolling mean in watts once a complete, fresh window exists."""

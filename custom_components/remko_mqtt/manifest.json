@@ -1,7 +1,7 @@
 {
   "domain": "remko_mqtt",
   "name": "Remko MQTT Integration (dataklo)",
-  "after_dependencies": ["http"],
+  "after_dependencies": ["http", "recorder"],
   "codeowners": ["@dataklo"],
   "config_flow": true,
   "dependencies": ["mqtt"],

@@ -15,6 +15,7 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -100,15 +101,17 @@ async def async_setup_entry(
     sensor_names = remko_reg_translation
     if heatpump.model == WKF_120_DUO:
         sensor_names = sensor_names | WKF_120_DUO_SENSOR_NAMES
-        entities.extend(
+        rolling_sensors = [
             HeatPumpEfficiencySensor(heatpump, config_entry, minutes)
             for minutes in EFFICIENCY_WINDOWS
-        )
+        ]
+        thermal_average = HeatPumpAverageThermalPowerSensor(heatpump, config_entry)
+        _async_migrate_thermal_average_unit(hass, thermal_average.unique_id)
+        async_add_entities([*rolling_sensors, thermal_average], update_before_add=True)
         entities.extend(
             HeatPumpCompressorRuntimeSensor(heatpump, config_entry, pump_number)
             for pump_number in RUNTIME_REGISTERS
         )
-        entities.append(HeatPumpAverageThermalPowerSensor(heatpump, config_entry))
 
     for reg_name, reg_data in registers.items():
         reg_type = reg_data[FIELD_REGTYPE]
@@ -389,6 +392,31 @@ class HeatPumpEfficiencySensor(SensorEntity):
         self._attr_available = self._attr_native_value is not None
 
 
+@callback
+def _async_migrate_thermal_average_unit(
+    hass: HomeAssistant, unique_id: str | None
+) -> None:
+    """Replace the previous kW default while preserving an explicit user unit."""
+    registry = er.async_get(hass)
+    if unique_id is None or (
+        entity_id := registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+    ) is None:
+        return
+
+    entry = registry.async_get(entity_id)
+    if entry is None or "unit_of_measurement" in entry.options.get("sensor", {}):
+        return
+
+    private_options = dict(entry.options.get("sensor.private", {}))
+    if private_options.get(
+        "suggested_unit_of_measurement", entry.unit_of_measurement
+    ) != UnitOfPower.KILO_WATT:
+        return
+
+    private_options["suggested_unit_of_measurement"] = UnitOfPower.WATT
+    registry.async_update_entity_options(entity_id, "sensor.private", private_options)
+
+
 class HeatPumpAverageThermalPowerSensor(SensorEntity):
     """Time-weighted thermal power across the rolling three-hour window."""
 
@@ -396,6 +424,7 @@ class HeatPumpAverageThermalPowerSensor(SensorEntity):
     _attr_icon = "mdi:chart-line"
     _attr_device_class = SensorDeviceClass.POWER
     _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_suggested_unit_of_measurement = UnitOfPower.WATT
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 0
     _attr_available = False

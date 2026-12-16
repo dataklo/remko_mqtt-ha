@@ -1,7 +1,7 @@
 """Rolling performance factors from REMKO heat and electrical energy."""
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from math import isfinite
 import re
 from time import monotonic
@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfPower
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_EFFICIENCY_POWER
@@ -31,8 +31,8 @@ _COUNTER_VALUE = re.compile(r"[0-9a-fA-F]{1,8}")
 
 class _EnergySample(NamedTuple):
     timestamp: float
-    electricity: int
-    heat: int
+    electricity: float
+    heat: float
 
 
 class EfficiencyHistory:
@@ -43,6 +43,32 @@ class EfficiencyHistory:
     def __init__(self) -> None:
         self._samples: deque[_EnergySample] = deque()
         self._latest: _EnergySample | None = None
+
+    def restore(
+        self,
+        electricity: Iterable[tuple[float, float]],
+        heat: Iterable[tuple[float, float]],
+        end: float,
+    ) -> None:
+        """Seed synchronized counter samples from previously recorded values."""
+        self._samples.clear()
+        self._latest = None
+        changes = sorted(
+            [(time, 0, value) for time, value in electricity]
+            + [(time, 1, value) for time, value in heat]
+        )
+        counters: list[float | None] = [None, None]
+        for time, index, value in changes:
+            previous = counters[index]
+            counters[index] = value
+            if previous is not None and value < previous:
+                self._samples.clear()
+            electric, thermal = counters
+            if electric is not None and thermal is not None:
+                self._samples.append(_EnergySample(time, electric, thermal))
+        electric, thermal = counters
+        if electric is not None and thermal is not None:
+            self._latest = _EnergySample(end, electric, thermal)
 
     def record(self, values: Mapping[str, str]) -> None:
         """Record both counters from the same message in whole kWh."""
@@ -114,6 +140,20 @@ def external_power_sensor(hass: HomeAssistant, entry: ConfigEntry) -> str | None
     return None
 
 
+def state_power_watts(state: State | None) -> float | None:
+    """Read a live or recorded Home Assistant power sensor in watts."""
+    if state is None:
+        return None
+    unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+    if unit not in (UnitOfPower.WATT, UnitOfPower.KILO_WATT):
+        return None
+    try:
+        watts = float(state.state) * (1000 if unit == UnitOfPower.KILO_WATT else 1)
+    except (TypeError, ValueError):
+        return None
+    return watts if isfinite(watts) and watts >= 0 else None
+
+
 class PowerEfficiencyHistory:
     """Integrate REMKO thermal power and the selected electrical meter."""
 
@@ -124,19 +164,23 @@ class PowerEfficiencyHistory:
         self._entity_id = entity_id
         self._electricity = PowerHistory()
         self._heat = PowerHistory()
+        self._waiting_for_live = False
+
+    def restore(
+        self,
+        electricity: Iterable[tuple[float, float]],
+        heat: Iterable[tuple[float, float]],
+        end: float,
+    ) -> None:
+        """Seed both power histories from the same Recorder period."""
+        self._electricity.restore(electricity, end)
+        self._heat.restore(heat, end)
+        self._waiting_for_live = (
+            self._electricity.last_seen is not None and self._heat.last_seen is not None
+        )
 
     def _electrical_watts(self) -> float | None:
-        state = self._hass.states.get(self._entity_id)
-        if state is None:
-            return None
-        unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        if unit not in (UnitOfPower.WATT, UnitOfPower.KILO_WATT):
-            return None
-        try:
-            watts = float(state.state) * (1000 if unit == UnitOfPower.KILO_WATT else 1)
-        except (TypeError, ValueError):
-            return None
-        return watts if isfinite(watts) and watts >= 0 else None
+        return state_power_watts(self._hass.states.get(self._entity_id))
 
     def record(self, values: Mapping[str, str]) -> None:
         """Sample the electrical meter at each valid live thermal reading."""
@@ -144,10 +188,12 @@ class PowerEfficiencyHistory:
             return
         electricity = self._electrical_watts()
         if electricity is None:
-            self._electricity.clear()
-            self._heat.clear()
+            if not self._waiting_for_live:
+                self._electricity.clear()
+                self._heat.clear()
             return
 
+        self._waiting_for_live = False
         now = monotonic()
         self._electricity.record(electricity, now)
         self._heat.record(heat, now)
@@ -158,7 +204,7 @@ class PowerEfficiencyHistory:
         if end is None or monotonic() - end > POWER_MAX_GAP_SECONDS:
             return None
 
-        if self._electrical_watts() is None:
+        if not self._waiting_for_live and self._electrical_watts() is None:
             self._electricity.clear()
             self._heat.clear()
             return None
