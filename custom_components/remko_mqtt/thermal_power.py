@@ -86,7 +86,7 @@ class ThermalPowerHistory:
         if (power := thermal_power_watts(values)) is not None:
             self._history.record(power, monotonic())
 
-    def value(self) -> float | None:
-        """Return the rolling mean in kW once a complete, fresh window exists."""
+    def value(self) -> int | None:
+        """Return the rolling mean in watts once a complete, fresh window exists."""
         energy = self._history.energy(_WINDOW_SECONDS, monotonic())
-        return None if energy is None else round(energy / _WINDOW_SECONDS / 1000, 2)
+        return None if energy is None else round(energy / _WINDOW_SECONDS)

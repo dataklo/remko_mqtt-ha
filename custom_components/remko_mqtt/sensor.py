@@ -395,9 +395,9 @@ class HeatPumpAverageThermalPowerSensor(SensorEntity):
     _attr_has_entity_name = False
     _attr_icon = "mdi:chart-line"
     _attr_device_class = SensorDeviceClass.POWER
-    _attr_native_unit_of_measurement = UnitOfPower.KILO_WATT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_suggested_display_precision = 2
+    _attr_suggested_display_precision = 0
     _attr_available = False
 
     def __init__(self, heatpump: HeatPump, config_entry: ConfigEntry) -> None:

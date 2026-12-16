@@ -102,7 +102,7 @@ With an external meter selected, the existing **Arbeitszahl (60/120/180 min)** e
 
 ## Three-hour average thermal power
 
-For the WKF 120 Duo, the **Thermal power (3 h average)** sensor weights the thermal power reported by REMKO by time. It includes intervals with a reported value of 0 kW, such as a compressor stop. The sensor shows a value after three hours of continuous measurements and starts a fresh window after Home Assistant restarts or a longer MQTT gap. Add it to a dashboard tile or a history graph to follow how average heat output changes.
+For the WKF 120 Duo, the **Thermal power (3 h average)** sensor reports the time-weighted average of REMKO thermal power in watts. It includes intervals with a reported value of 0 W, such as a compressor stop. The sensor shows a value after three hours of continuous measurements and starts a fresh window after Home Assistant restarts or a longer MQTT gap. Add it to a dashboard tile or a history graph to follow how average heat output changes.
 
 # Configuration
 This integration can be configured through the Home Assistant UI. From the Devices & Services page click 'Add Integration' and search for 'Remko MQTT Integration (dataklo)'. Select **WKF 120 Duo** for that model. It uses the WKF register map.
