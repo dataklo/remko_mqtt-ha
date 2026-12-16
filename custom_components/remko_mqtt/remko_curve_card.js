@@ -5,9 +5,8 @@ const REMKO_CURVE_LABELS = {
     heating: "Heizen",
     cooling: "Kühlen",
     supply: "Vorlauf",
-    return: "Rücklauf",
     outdoor: "Außentemperatur",
-    water: "Wassertemperatur",
+    supplyTemperature: "Vorlauftemperatur",
     start: "Fußpunkt",
     end: "Endpunkt",
     mode: "Regelung",
@@ -33,9 +32,8 @@ const REMKO_CURVE_LABELS = {
     heating: "Heating",
     cooling: "Cooling",
     supply: "Supply",
-    return: "Return",
     outdoor: "Outdoor temperature",
-    water: "Water temperature",
+    supplyTemperature: "Supply temperature",
     start: "Start point",
     end: "End point",
     mode: "Control mode",
@@ -78,7 +76,6 @@ class RemkoCurveCard extends HTMLElement {
           display: block;
           color: var(--primary-text-color, #23343e);
           --curve-supply: var(--primary-color, #168ab2);
-          --curve-return: var(--accent-color, #b55f2e);
           --curve-target: #df44a6;
           --curve-actual: #e2464a;
           --curve-line: var(--divider-color, #dce5eb);
@@ -155,7 +152,6 @@ class RemkoCurveCard extends HTMLElement {
         .legend-item { display: flex; align-items: center; gap: 8px; }
         .legend-item::before { content: ""; display: block; width: 22px; }
         .legend-supply::before { border-top: 3px solid var(--curve-supply); }
-        .legend-return::before { border-top: 2px dashed var(--curve-return); }
         .legend-target::before, .legend-actual::before {
           width: 9px;
           height: 9px;
@@ -253,7 +249,6 @@ class RemkoCurveCard extends HTMLElement {
             <canvas role="img"></canvas>
             <div class="legend" aria-hidden="true">
               <span class="legend-item legend-supply"></span>
-              <span class="legend-item legend-return"></span>
               <span class="legend-item legend-target" hidden></span>
               <span class="legend-item legend-actual" hidden></span>
               <span class="legend-outside" hidden></span>
@@ -296,7 +291,6 @@ class RemkoCurveCard extends HTMLElement {
     this._legend = root.querySelector(".legend");
     this._empty = root.querySelector(".empty");
     this._legendSupply = root.querySelector(".legend-supply");
-    this._legendReturn = root.querySelector(".legend-return");
     this._legendTarget = root.querySelector(".legend-target");
     this._legendActual = root.querySelector(".legend-actual");
     this._legendOutside = root.querySelector(".legend-outside");
@@ -602,22 +596,21 @@ class RemkoCurveCard extends HTMLElement {
     };
   }
 
-  _waterTemperatures(curve, outdoor) {
-    if (curve.fixedTarget !== null) return [curve.fixedTarget];
+  _supplyTemperature(curve, outdoor) {
+    if (curve.fixedTarget !== null) return curve.fixedTarget;
 
     const { startOutdoor, endOutdoor, startTarget, endTarget, returnTarget, exponent } = curve;
     const ratio = Math.max(0, (startOutdoor - outdoor) / (startOutdoor - endOutdoor));
     const difference = endTarget - returnTarget;
-    const supply = ((endTarget + returnTarget) / 2 - startTarget)
+    return ((endTarget + returnTarget) / 2 - startTarget)
       * Math.pow(ratio, 1 / exponent) + startTarget + difference / 2 * ratio;
-    return [supply, supply - difference * ratio];
   }
 
   _updateComparison(curve, outdoorsInView, labels) {
     this._comparison.hidden = !outdoorsInView || curve.target === null;
     if (this._comparison.hidden) return;
 
-    const [reference] = this._waterTemperatures(curve, curve.outdoor);
+    const reference = this._supplyTemperature(curve, curve.outdoor);
     const referenceLabel = curve.fixedTarget === null ? labels.curve : labels.fixed;
     const delta = curve.target - reference;
     const magnitude = Math.round(Math.abs(delta) * 10) / 10;
@@ -647,12 +640,10 @@ class RemkoCurveCard extends HTMLElement {
       this._update(point, force);
     }
     this._updateMode();
-    this._legendReturn.textContent = labels.return;
     this._empty.textContent = labels.unavailable;
     const curve = this._curve();
     const fixed = curve?.fixedTarget != null;
     this._legendSupply.textContent = fixed ? labels.fixed : labels.supply;
-    this._legendReturn.hidden = fixed;
     const outdoorsInView = curve?.outdoor != null
       && (curve.outdoor - curve.axisStart) / (curve.axisEnd - curve.axisStart) >= 0
       && (curve.outdoor - curve.axisStart) / (curve.axisEnd - curve.axisStart) <= 1;
@@ -675,8 +666,7 @@ class RemkoCurveCard extends HTMLElement {
       const description = fixed
         ? `${labels.fixed} ${this._format(curve.fixedTarget)} ${curve.unit}.`
         : `${labels.start} ${this._format(curve.startTarget)} ${curve.unit}, `
-          + `${labels.end} ${this._format(curve.endTarget)} ${curve.unit}. `
-          + `${labels.return} ${this._format(curve.returnTarget)} ${curve.unit}.`;
+          + `${labels.end} ${this._format(curve.endTarget)} ${curve.unit}.`;
       const markers = ["outdoor", "target", "actual"]
         .filter((key) => curve[key] !== null)
         .map((key) => {
@@ -707,7 +697,6 @@ class RemkoCurveCard extends HTMLElement {
     const color = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
     const labels = this._labels();
     const primary = color("--primary-color", "#168ab2");
-    const secondary = color("--accent-color", "#b55f2e");
     const targetColor = color("--curve-target", "#df44a6");
     const actualColor = color("--curve-actual", "#e2464a");
     const grid = color("--divider-color", "#dce5eb");
@@ -719,14 +708,13 @@ class RemkoCurveCard extends HTMLElement {
     const bottom = height - 46;
     const samples = Array.from({ length: 61 }, (_, index) => {
       const sampleOutdoor = axisStart + (axisEnd - axisStart) * index / 60;
-      return this._waterTemperatures(curve, sampleOutdoor);
+      return this._supplyTemperature(curve, sampleOutdoor);
     });
-    const temperatures = samples.flat();
     const outdoorRatio = (outdoor - axisStart) / (axisEnd - axisStart);
     const markers = outdoor !== null && outdoorRatio >= 0 && outdoorRatio <= 1
       ? [[target, targetColor, 7], [actual, actualColor, 4]].filter(([value]) => value !== null)
       : [];
-    temperatures.push(...markers.map(([value]) => value));
+    const temperatures = [...samples, ...markers.map(([value]) => value)];
     const lowest = Math.min(...temperatures);
     const highest = Math.max(...temperatures);
     const range = Math.max(highest - lowest, 4);
@@ -740,7 +728,7 @@ class RemkoCurveCard extends HTMLElement {
     ctx.fillStyle = text;
     ctx.strokeStyle = grid;
     ctx.textAlign = "left";
-    ctx.fillText(`${labels.water} (${unit})`, left, 15);
+    ctx.fillText(`${labels.supplyTemperature} (${unit})`, left, 15);
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     for (let temperature = minimum; temperature <= maximum; temperature += step) {
@@ -763,20 +751,16 @@ class RemkoCurveCard extends HTMLElement {
     }
     ctx.fillText(`${labels.outdoor} (${unit})`, (left + right) / 2, height - 12);
 
-    const series = fixedTarget === null ? [primary, secondary] : [primary];
-    for (const [index, stroke] of series.entries()) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = index === 0 ? 3 : 2;
-      ctx.setLineDash(index === 0 ? [] : [7, 5]);
-      ctx.beginPath();
-      for (const [stepIndex, values] of samples.entries()) {
-        const pointX = x(stepIndex / (samples.length - 1));
-        const pointY = y(values[index]);
-        if (stepIndex === 0) ctx.moveTo(pointX, pointY);
-        else ctx.lineTo(pointX, pointY);
-      }
-      ctx.stroke();
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (const [index, temperature] of samples.entries()) {
+      const pointX = x(index / (samples.length - 1));
+      const pointY = y(temperature);
+      if (index === 0) ctx.moveTo(pointX, pointY);
+      else ctx.lineTo(pointX, pointY);
     }
+    ctx.stroke();
     ctx.fillStyle = primary;
     const anchors = fixedTarget === null ? [[startOutdoor, startTarget], [endOutdoor, endTarget]] : [];
     for (const [reference, temperature] of anchors) {
@@ -786,7 +770,6 @@ class RemkoCurveCard extends HTMLElement {
       ctx.arc(x(ratio), y(temperature), 4, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.setLineDash([]);
     ctx.strokeStyle = text;
     ctx.lineWidth = 1;
     for (const [value, fill, radius] of markers) {
