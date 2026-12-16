@@ -463,9 +463,8 @@ class RemkoCurveCard extends HTMLElement {
     const attributes = entity?.attributes || {};
     const unit = attributes.unit_of_measurement || "°C";
     const reference = this._reference(entity);
-    const { form, input, button, conditions, current, feedback, label } = this._controls[point];
+    const { input, button, conditions, current, feedback, label } = this._controls[point];
     const pending = this._pending.has(key);
-    form.hidden = point === "fixed" && !this._config?.[key];
 
     label.textContent = labels[point];
     conditions.hidden = point === "fixed";
@@ -563,6 +562,13 @@ class RemkoCurveCard extends HTMLElement {
     }
   }
 
+  _confirmedControlMode() {
+    const mode = this._entity(this._key("mode"));
+    return REMKO_CURVE_OPTIONS.find((option) =>
+      mode?.state === option
+      || (mode?.state && mode.state === mode.attributes?.option_labels?.[option]));
+  }
+
   _curve() {
     const start = this._entity(this._key("start"));
     const end = this._entity(this._key("end"));
@@ -570,9 +576,7 @@ class RemkoCurveCard extends HTMLElement {
     const endTarget = this._number(end?.state);
     const startOutdoor = this._reference(start);
     const endOutdoor = this._reference(end);
-    const mode = this._entity(this._key("mode"));
-    const isFixed = mode?.state === "fixed" || (Boolean(mode?.state)
-      && mode.state === mode.attributes?.option_labels?.fixed);
+    const isFixed = this._confirmedControlMode() === "fixed";
     const fixedEntity = this._entity(this._key("fixed"));
     const unit = end?.attributes?.unit_of_measurement
       || fixedEntity?.attributes?.unit_of_measurement || "°C";
@@ -635,7 +639,13 @@ class RemkoCurveCard extends HTMLElement {
       button.tabIndex = active ? 0 : -1;
       button.querySelector("span").textContent = labels[mode];
     }
-    for (const point of REMKO_CURVE_NUMBERS) this._update(point, force);
+    const controlMode = this._confirmedControlMode();
+    for (const point of REMKO_CURVE_NUMBERS) {
+      this._controls[point].form.hidden = point === "fixed"
+        ? controlMode === "curve" || !this._config?.[this._key(point)]
+        : controlMode === "fixed";
+      this._update(point, force);
+    }
     this._updateMode();
     this._legendReturn.textContent = labels.return;
     this._empty.textContent = labels.unavailable;
