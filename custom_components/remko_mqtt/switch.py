@@ -64,6 +64,7 @@ async def async_setup_entry(
             HeatPumpSwitch(
                 hass=hass,
                 heatpump=heatpump,
+                config_entry=config_entry,
                 reg_name=reg_name,
                 reg_id=reg_id,
                 active=active,
@@ -84,6 +85,7 @@ class HeatPumpSwitch(SwitchEntity):
         self,
         hass: HomeAssistant,
         heatpump: Any,
+        config_entry: ConfigEntry,
         reg_name: str,
         reg_id: str,
         active: bool,
@@ -98,7 +100,7 @@ class HeatPumpSwitch(SwitchEntity):
         self._attr_icon = _ICON_MAPPING.get(reg_name, _DEFAULT_ICON)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, heatpump.id)},
-            name=CONF_NAME,
+            name=config_entry.data.get(CONF_NAME, "Remko Wärmepumpe"),
             manufacturer="Remko",
             model=CONF_VER,
             entry_type=DeviceEntryType.SERVICE,
