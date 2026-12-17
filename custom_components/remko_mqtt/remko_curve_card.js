@@ -60,6 +60,7 @@ const REMKO_CURVE_POINTS = ["start", "end"];
 const REMKO_CURVE_NUMBERS = [...REMKO_CURVE_POINTS, "fixed"];
 const REMKO_CURVE_OPTIONS = ["curve", "fixed"];
 const REMKO_CURVE_TELEMETRY = ["outdoor_temperature", "flow_target", "flow_actual"];
+const REMKO_CURVE_GRID_STEP = 5;
 
 class RemkoCurveCard extends HTMLElement {
   constructor() {
@@ -581,7 +582,12 @@ class RemkoCurveCard extends HTMLElement {
     if (isFixed ? fixedTarget === null
       : ([startTarget, endTarget, startOutdoor, endOutdoor, returnTarget, exponent].includes(null)
         || startOutdoor === endOutdoor || exponent <= 0)) return null;
-    const celsiusTicks = this._mode === "heating" ? [20, 10, 0, -10, -20] : [20, 30, 40, 50, 60, 65];
+    const axisStartCelsius = 20;
+    const axisEndCelsius = this._mode === "heating" ? -20 : 65;
+    const axisStepCelsius = Math.sign(axisEndCelsius - axisStartCelsius) * REMKO_CURVE_GRID_STEP;
+    const celsiusTicks = Array.from({
+      length: (axisEndCelsius - axisStartCelsius) / axisStepCelsius + 1,
+    }, (_, index) => axisStartCelsius + index * axisStepCelsius);
     const ticks = unit === "°F" ? celsiusTicks.map((value) => this._fahrenheit(value)) : celsiusTicks;
     const axisStart = ticks[0];
     const axisEnd = ticks[ticks.length - 1];
@@ -717,10 +723,12 @@ class RemkoCurveCard extends HTMLElement {
     const temperatures = [...samples, ...markers.map(([value]) => value)];
     const lowest = Math.min(...temperatures);
     const highest = Math.max(...temperatures);
-    const range = Math.max(highest - lowest, 4);
-    const step = Math.max(1, Math.ceil(range / 4));
-    const minimum = Math.floor((lowest - 0.25 * step) / step) * step;
-    const maximum = Math.ceil((highest + 0.25 * step) / step) * step;
+    const step = Math.abs(ticks[1] - ticks[0]);
+    const origin = unit === "°F" ? 32 : 0;
+    const minimum = origin + Math.floor((lowest - origin - 0.25 * step) / step) * step;
+    const maximum = origin + Math.ceil((highest - origin + 0.25 * step) / step) * step;
+    const intervals = (maximum - minimum) / step;
+    const verticalLabelStride = Math.ceil(16 * intervals / (bottom - top));
     const x = (ratio) => left + ratio * (right - left);
     const y = (temperature) => bottom - (temperature - minimum) / (maximum - minimum) * (bottom - top);
 
@@ -731,23 +739,33 @@ class RemkoCurveCard extends HTMLElement {
     ctx.fillText(`${labels.supplyTemperature} (${unit})`, left, 15);
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    for (let temperature = minimum; temperature <= maximum; temperature += step) {
+    for (let index = 0; index <= intervals; index += 1) {
+      const temperature = minimum + index * step;
       const lineY = y(temperature);
       ctx.beginPath();
       ctx.moveTo(left, lineY);
       ctx.lineTo(right, lineY);
       ctx.stroke();
-      ctx.fillText(this._format(temperature), left - 7, lineY);
+      if (index % verticalLabelStride === 0) {
+        ctx.fillText(this._format(temperature), left - 7, lineY);
+      }
     }
     ctx.textAlign = "center";
-    for (const tick of ticks) {
+    const lastTick = ticks.length - 1;
+    const tickLabels = ticks.map((tick) => this._format(tick));
+    const labelWidth = Math.max(...tickLabels.map((label) => ctx.measureText(label).width));
+    const horizontalLabelStride = Math.ceil((labelWidth + 6) * lastTick / (right - left));
+    for (const [index, tick] of ticks.entries()) {
       const ratio = (tick - axisStart) / (axisEnd - axisStart);
       const lineX = x(ratio);
       ctx.beginPath();
       ctx.moveTo(lineX, top);
       ctx.lineTo(lineX, bottom);
       ctx.stroke();
-      ctx.fillText(this._format(tick), lineX, bottom + 12);
+      if (index === lastTick
+        || (index % horizontalLabelStride === 0 && lastTick - index >= horizontalLabelStride)) {
+        ctx.fillText(tickLabels[index], lineX, bottom + 12);
+      }
     }
     ctx.fillText(`${labels.outdoor} (${unit})`, (left + right) / 2, height - 12);
 
