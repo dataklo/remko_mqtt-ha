@@ -697,7 +697,7 @@ class RemkoCurveCard extends HTMLElement {
     canvas.height = Math.round(height * scale);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.scale(scale, scale);
+    ctx.scale(canvas.width / width, canvas.height / height);
 
     const styles = getComputedStyle(this);
     const color = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
@@ -708,10 +708,10 @@ class RemkoCurveCard extends HTMLElement {
     const grid = color("--divider-color", "#dce5eb");
     const text = color("--secondary-text-color", "#50616b");
     const font = styles.fontFamily || "system-ui";
-    const left = 39;
-    const right = width - 18;
-    const top = 27;
-    const bottom = height - 46;
+    const leftMargin = 39;
+    const topMargin = 27;
+    const availableWidth = width - leftMargin - 18;
+    const availableHeight = height - topMargin - 46;
     const samples = Array.from({ length: 61 }, (_, index) => {
       const sampleOutdoor = axisStart + (axisEnd - axisStart) * index / 60;
       return this._supplyTemperature(curve, sampleOutdoor);
@@ -725,12 +725,27 @@ class RemkoCurveCard extends HTMLElement {
     const highest = Math.max(...temperatures);
     const step = Math.abs(ticks[1] - ticks[0]);
     const origin = unit === "°F" ? 32 : 0;
-    const minimum = origin + Math.floor((lowest - origin - 0.25 * step) / step) * step;
-    const maximum = origin + Math.ceil((highest - origin + 0.25 * step) / step) * step;
-    const intervals = (maximum - minimum) / step;
-    const verticalLabelStride = Math.ceil(16 * intervals / (bottom - top));
-    const x = (ratio) => left + ratio * (right - left);
-    const y = (temperature) => bottom - (temperature - minimum) / (maximum - minimum) * (bottom - top);
+    const lowestTick = Math.floor((lowest - origin - 0.25 * step) / step);
+    const highestTick = Math.ceil((highest - origin + 0.25 * step) / step);
+    const dataIntervals = highestTick - lowestTick;
+    if (!Number.isSafeInteger(dataIntervals) || dataIntervals < 1) return;
+
+    const outdoorIntervals = ticks.length - 1;
+    const fullWidthCellSize = availableWidth / outdoorIntervals;
+    // Fit more of the temperature scale in the space instead of stretching the grid.
+    const extraIntervals = Math.max(0, Math.floor(availableHeight / fullWidthCellSize) - dataIntervals);
+    const intervals = dataIntervals + extraIntervals;
+    const minimum = origin + (lowestTick - Math.floor(extraIntervals / 2)) * step;
+    const cellSize = Math.min(fullWidthCellSize, availableHeight / intervals);
+    const plotWidth = outdoorIntervals * cellSize;
+    const plotHeight = intervals * cellSize;
+    const left = leftMargin + (availableWidth - plotWidth) / 2;
+    const right = left + plotWidth;
+    const top = topMargin + (availableHeight - plotHeight) / 2;
+    const bottom = top + plotHeight;
+    const verticalLabelStride = Math.ceil(16 / cellSize);
+    const x = (ratio) => left + ratio * plotWidth;
+    const y = (temperature) => bottom - (temperature - minimum) * cellSize / step;
 
     ctx.font = `12px ${font}`;
     ctx.fillStyle = text;
@@ -739,7 +754,9 @@ class RemkoCurveCard extends HTMLElement {
     ctx.fillText(`${labels.supplyTemperature} (${unit})`, left, 15);
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    for (let index = 0; index <= intervals; index += 1) {
+    // At most one grid line per pixel if a source supplies an extreme reading.
+    const verticalGridStride = Math.ceil(1 / cellSize);
+    for (let index = 0; index <= intervals; index += verticalGridStride) {
       const temperature = minimum + index * step;
       const lineY = y(temperature);
       ctx.beginPath();
@@ -751,10 +768,9 @@ class RemkoCurveCard extends HTMLElement {
       }
     }
     ctx.textAlign = "center";
-    const lastTick = ticks.length - 1;
     const tickLabels = ticks.map((tick) => this._format(tick));
     const labelWidth = Math.max(...tickLabels.map((label) => ctx.measureText(label).width));
-    const horizontalLabelStride = Math.ceil((labelWidth + 6) * lastTick / (right - left));
+    const horizontalLabelStride = Math.ceil((labelWidth + 6) / cellSize);
     for (const [index, tick] of ticks.entries()) {
       const ratio = (tick - axisStart) / (axisEnd - axisStart);
       const lineX = x(ratio);
@@ -762,8 +778,8 @@ class RemkoCurveCard extends HTMLElement {
       ctx.moveTo(lineX, top);
       ctx.lineTo(lineX, bottom);
       ctx.stroke();
-      if (index === lastTick
-        || (index % horizontalLabelStride === 0 && lastTick - index >= horizontalLabelStride)) {
+      if (index === outdoorIntervals
+        || (index % horizontalLabelStride === 0 && outdoorIntervals - index >= horizontalLabelStride)) {
         ctx.fillText(tickLabels[index], lineX, bottom + 12);
       }
     }
