@@ -1,6 +1,7 @@
 """Module for Remko MQTT timeprogram conversion."""
 
 import logging
+import re
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -13,6 +14,10 @@ SLOTS_PER_HOUR = 4
 # Remko-internal order of weekdays
 DAYS_REMKO = ["Sa", "Fr", "Di", "Mi", "Do", "Mo", "So"]
 REMKO_WEEKDAYS = ["sat", "fri", "tue", "wed", "thu", "mon", "sun"]
+# Smart-Control orders HK1 bytes from Sunday through Saturday before reversing them on the wire.
+HK1_WIRE_WEEKDAYS = ("sat", "fri", "thu", "wed", "tue", "mon", "sun")
+HK1_TIMEPROGRAM_REGISTERS = frozenset({"1784", "1943", "1944"})
+_QUARTER_HOUR = re.compile(r"(?:[01][0-9]|2[0-3]):(?:00|15|30|45)")
 
 
 # Weekday order for simplified time program
@@ -35,7 +40,7 @@ class RemkoTimeProgramConverter:
     """Converter for Remko timeprograms between hex strings and dict representations."""
 
     @staticmethod
-    def hex_to_timeprogram(hex_string: str) -> dict:
+    def hex_to_timeprogram(hex_string: str, *, weekdays=REMKO_WEEKDAYS) -> dict:
         """Convert a 168-character hex string into a timeprogram dict."""
         if not hex_string or len(hex_string) != 168:
             _LOGGER.error(
@@ -46,7 +51,7 @@ class RemkoTimeProgramConverter:
         try:
             timeprogram = RemkoTimeProgramConverter._create_empty_timeprogram()
 
-            for day_idx, weekday in enumerate(REMKO_WEEKDAYS):
+            for day_idx, weekday in enumerate(weekdays):
                 day_hex = hex_string[day_idx * 24 : (day_idx + 1) * 24]
 
                 # Reverse the hex string for this day (read from right to left)
@@ -124,6 +129,49 @@ class RemkoTimeProgramConverter:
 
         _LOGGER.error("Invalid hex length: %s", len(hex_string))
         return None
+
+    @staticmethod
+    def encode_hk1_changes(current: dict, changes: dict) -> str:
+        """Validate changed days and encode the resulting complete HK1 program."""
+        if not isinstance(changes, dict) or not changes or changes.keys() - set(WEEKDAY_ORDER):
+            raise ValueError("Provide at least one weekday (mon through sun).")
+
+        updated = dict(current)
+        for day, data in changes.items():
+            slots = data.get("timeslots") if isinstance(data, dict) else None
+            if not isinstance(slots, list):
+                raise ValueError(f"{day}: timeslots must be a list.")
+            timeslots = []
+            for slot in slots:
+                if not isinstance(slot, dict) or not isinstance(slot.get("on"), bool):
+                    raise ValueError(f"{day}: each time slot must specify on or off.")
+                start = slot.get("start")
+                stop = slot.get("stop")
+                if stop == "24:00":
+                    stop = "00:00"
+                if not (
+                    isinstance(start, str)
+                    and _QUARTER_HOUR.fullmatch(start)
+                    and isinstance(stop, str)
+                    and _QUARTER_HOUR.fullmatch(stop)
+                    and (stop == "00:00" or stop > start)
+                ):
+                    raise ValueError(f"{day}: use ordered times in 15-minute increments.")
+                timeslots.append({"start": start, "stop": stop, "on": slot["on"]})
+            updated[day] = {"timeslots": timeslots}
+
+        blocks = []
+        for day in HK1_WIRE_WEEKDAYS:
+            bits = 0
+            for slot in updated[day]["timeslots"]:
+                if not slot["on"]:
+                    continue
+                start = RemkoTimeProgramConverter._time_to_slot(slot["start"])
+                stop = RemkoTimeProgramConverter._time_to_slot(slot["stop"]) or SLOTS_PER_DAY
+                # The first quarter-hour is the lowest bit of the 96-bit day.
+                bits |= ((1 << (stop - start)) - 1) << start
+            blocks.append(f"{bits:024X}")
+        return "".join(blocks)
 
     @staticmethod
     def _find_timeslots(bit_string: str) -> list[dict]:

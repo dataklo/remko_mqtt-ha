@@ -5,13 +5,21 @@ from pathlib import Path
 from typing import Any
 
 from aiohttp import web
+import voluptuous as vol
+
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import CONF_ID, DOMAIN
+from .duo_readings import duo_reading_key
 from .heatpump import HeatPump
+from .remko_regs import FIELD_REGTYPE, get_remko_regs
+from .timeprogram_converter import HK1_TIMEPROGRAM_REGISTERS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,23 +39,96 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     _LOGGER.info("Set up Remko-MQTT integration")
     if hass.http is not None:
         hass.http.register_view(RemkoCurveCardView)
+        hass.http.register_view(RemkoTimeprogramCardView)
     hass.data.setdefault(DOMAIN, RemkoWorker(hass))
+
+    async def handle_update_timeprogram(call: ServiceCall) -> None:
+        await _async_update_timeprogram(hass, call)
+
+    hass.services.async_register(
+        DOMAIN,
+        "update_timeprogram",
+        handle_update_timeprogram,
+        schema=vol.Schema(
+            {vol.Required("entity_id"): cv.entity_id, vol.Required("timeprogram"): dict}
+        ),
+    )
     return True
 
 
-class RemkoCurveCardView(HomeAssistantView):
-    """Serve the dashboard module bundled with this integration version."""
+class RemkoCardView(HomeAssistantView):
+    """Serve a bundled dashboard module at a fixed URL."""
 
-    url = f"/{DOMAIN}/remko_curve_card.js"
-    name = f"{DOMAIN}:curve-card"
     requires_auth = False
 
     async def get(self, _request: web.Request) -> web.FileResponse:
-        """Serve the current module at its fixed dashboard resource URL."""
+        """Return the installed dashboard module."""
         return web.FileResponse(
-            Path(__file__).with_name("remko_curve_card.js"),
+            Path(__file__).with_name(self.url.rsplit("/", 1)[-1]),
             headers={"Cache-Control": "no-store", "Content-Type": "text/javascript"},
         )
+
+
+class RemkoCurveCardView(RemkoCardView):
+    """Serve the curve editor."""
+
+    url = f"/{DOMAIN}/remko_curve_card.js"
+    name = f"{DOMAIN}:curve-card"
+
+
+class RemkoTimeprogramCardView(RemkoCardView):
+    """Serve the time program editor."""
+
+    url = f"/{DOMAIN}/remko_timeprogram_card.js"
+    name = f"{DOMAIN}:timeprogram-card"
+
+
+async def _async_update_timeprogram(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Dispatch an edit to the integration entry that owns the selected sensor."""
+    entity_id = call.data["entity_id"]
+    entity = hass.states.get(entity_id)
+    registry = er.async_get(hass)
+    entry = registry.async_get(entity_id)
+    if entity is None or entry is None or entry.platform != DOMAIN or entry.disabled:
+        raise HomeAssistantError("Select an enabled REMKO time program sensor.")
+
+    if call.context.user_id is not None:
+        user = await hass.auth.async_get_user(call.context.user_id)
+        if user is None or not user.permissions.check_entity(entity_id, POLICY_CONTROL):
+            raise Unauthorized(
+                context=call.context, entity_id=entity_id, permission=POLICY_CONTROL
+            )
+
+    config = (
+        hass.config_entries.async_get_entry(entry.config_entry_id)
+        if entry.config_entry_id
+        else None
+    )
+    worker = hass.data.get(DOMAIN)
+    heatpump = worker.get_heatpump(config.data[CONF_ID]) if config and worker else None
+    if heatpump is None:
+        raise HomeAssistantError("The REMKO integration entry is not loaded.")
+
+    program = call.data["timeprogram"]
+    for code in HK1_TIMEPROGRAM_REGISTERS:
+        if entry.unique_id == f"{heatpump.id}_{duo_reading_key(code)}":
+            await heatpump.async_set_hc1_timeprogram(code, program)
+            return
+
+    # Existing DHW and unmixed-circuit sensors still use the original service event.
+    if not any(
+        entry.unique_id == f"{heatpump.id}_{name}" and data[FIELD_REGTYPE] == "timeprogram"
+        for name, data in get_remko_regs(heatpump.model).items()
+    ):
+        raise HomeAssistantError("Select an enabled REMKO time program sensor.")
+    hass.bus.async_fire(
+        f"{DOMAIN}_timeprogram_updated",
+        {
+            "entity_id": entity_id,
+            "timeprogram": program,
+            "attributes": {**entity.attributes, "timeprogram": program},
+        },
+    )
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
@@ -85,44 +166,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.async_on_unload(
             hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, handle_hass_started)
         )
-
-    async def handle_update_timeprogram(service_call):
-        try:
-            entity_id = service_call.data.get("entity_id")
-            timeprogram = service_call.data.get("timeprogram")
-
-            if not entity_id or not timeprogram:
-                _LOGGER.error("Missing data")
-                return
-
-            entity = hass.states.get(entity_id)
-            if not entity:
-                _LOGGER.error("Entity not found: %s", entity_id)
-                return
-
-            new_attrs = dict(entity.attributes)
-            new_attrs["timeprogram"] = timeprogram
-
-            event_name = f"{DOMAIN}_timeprogram_updated"
-
-            hass.bus.async_fire(
-                event_name,
-                {
-                    "entity_id": entity_id,
-                    "timeprogram": timeprogram,
-                    "attributes": new_attrs,
-                },
-            )
-
-        except Exception:
-            _LOGGER.exception("Error handling update_timeprogram service")
-
-    # Registriere den Custom Service
-    hass.services.async_register(
-        DOMAIN, "update_timeprogram", handle_update_timeprogram, schema=None
-    )
-
-    _LOGGER.info("Registered service: %s.update_timeprogram", DOMAIN)
 
     return True
 

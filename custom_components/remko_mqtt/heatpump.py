@@ -55,7 +55,11 @@ from .thermal_power import (
     THERMAL_POWER_REGISTER,
     ThermalPowerHistory,
 )
-from .timeprogram_converter import RemkoTimeProgramConverter
+from .timeprogram_converter import (
+    HK1_TIMEPROGRAM_REGISTERS,
+    HK1_WIRE_WEEKDAYS,
+    RemkoTimeProgramConverter,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,7 +118,9 @@ class HeatPump:
         # Active registries
         self._active_regs = [5001]
         self._register_locks: dict[str, asyncio.Lock] = {}
-        self._pending_writes: dict[str, tuple[TemperatureCurve | str | float, asyncio.Event]] = {}
+        self._pending_writes: dict[
+            str, tuple[TemperatureCurve | str | float | dict, asyncio.Event]
+        ] = {}
         self.efficiency: EfficiencyHistory | PowerEfficiencyHistory = EfficiencyHistory()
         self._efficiency_power_sensor: str | None = None
         self._configure_efficiency(entry)
@@ -278,8 +284,8 @@ class HeatPump:
                 return
 
             self._last_time = time.time()
+            retained = getattr(message, "retain", False)
             if self._model == WKF_120_DUO:
-                retained = getattr(message, "retain", False)
                 if not retained or self._efficiency_power_sensor is None:
                     self.efficiency.record(json_dict)
                 if not retained:
@@ -288,6 +294,8 @@ class HeatPump:
 
             for register_id, value in json_dict.items():
                 if register_id not in self._reg_name:
+                    continue
+                if retained and register_id in HK1_TIMEPROGRAM_REGISTERS:
                     continue
                 try:
                     self._update_hpstate(register_id, value)
@@ -302,6 +310,9 @@ class HeatPump:
                         self._invalid_registers.add(register_id)
                 else:
                     self._invalid_registers.discard(register_id)
+                    pending = self._pending_writes.get(register_id)
+                    if not retained and pending and self._hpstate[register_id] == pending[0]:
+                        pending[1].set()
 
             # Check if all registries have been send. Else resend request.
             active_regs_str = {str(reg) for reg in self._active_regs}
@@ -385,9 +396,6 @@ class HeatPump:
             self._hpstate[reg_id] = self._get_select_mode(reg_name, value)
         elif reg_type == "binary_sensor":
             self._hpstate[reg_id] = f"{int(value, 16):02X}"
-
-        if (pending := self._pending_writes.get(reg_id)) and self._hpstate[reg_id] == pending[0]:
-            pending[1].set()
 
     def _get_select_mode(self, reg_id: str, value: str) -> str | None:
         """Get select mode display name from register value."""
@@ -542,8 +550,37 @@ class HeatPump:
             payload = self._build_mqtt_payload(reg_id, reg_type, reg_name, value)
             await self._async_publish_confirmed(reg_id, payload, expected)
 
+    async def async_set_hc1_timeprogram(self, reg_id: str, changes: dict) -> None:
+        """Update selected days of a mixed-circuit schedule and await its reply."""
+        if self._model != WKF_120_DUO or reg_id not in HK1_TIMEPROGRAM_REGISTERS:
+            raise HomeAssistantError("This register is not an HK1 time program.")
+
+        async with self._register_locks.setdefault(reg_id, asyncio.Lock()):
+            current = self.get_value(reg_id)
+            if not isinstance(current, dict):
+                raise HomeAssistantError("Wait for the time program to arrive from the heat pump.")
+            try:
+                wire = RemkoTimeProgramConverter.encode_hk1_changes(current, changes)
+            except ValueError as err:
+                raise HomeAssistantError(str(err)) from err
+            expected = RemkoTimeProgramConverter.hex_to_timeprogram(
+                wire, weekdays=HK1_WIRE_WEEKDAYS
+            )
+            if expected == current:
+                return
+
+            payload = self._build_mqtt_payload(reg_id, "timeprogram", self._reg_name[reg_id], wire)
+            await self._async_publish_confirmed(
+                reg_id, payload, expected, invalidate_on_failure=False
+            )
+
     async def _async_publish_confirmed(
-        self, reg_id: str, payload: str, expected: TemperatureCurve | str | float
+        self,
+        reg_id: str,
+        payload: str,
+        expected: TemperatureCurve | str | float | dict,
+        *,
+        invalidate_on_failure: bool = True,
     ) -> None:
         """Await the heat pump's readback of a serialized register write."""
         confirmed = asyncio.Event()
@@ -560,7 +597,7 @@ class HeatPump:
             ) from err
         finally:
             self._pending_writes.pop(reg_id, None)
-            if not confirmed.is_set():
+            if invalidate_on_failure and not confirmed.is_set():
                 self._hpstate[reg_id] = None
                 self._hass.bus.async_fire(f"{self._domain}_{self._id}_msg_rec_event", {})
 

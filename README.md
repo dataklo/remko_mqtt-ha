@@ -35,7 +35,18 @@ bridge_protocol_version mqttv311
 # Steps to install
 The integration can be installed via [HACS](https://hacs.xyz/), or by manually copying the [`remko_mqtt`](https://github.com/dataklo/remko_mqtt-ha/tree/master/custom_components/) directory to Home Assistant's `config/custom_components/` directory.
 
-There's a [`custom card`](https://github.com/dataklo/remko_mqtt-ha/blob/master/remko_timeprogram_card.js) available to edit the heatpump's time programs (dhw and hc) which has to be added manually.
+## Edit time programs
+
+Add `/remko_mqtt/remko_timeprogram_card.js` as a **JavaScript module** under **Settings → Dashboards → Resources**. If the time program card already has a resource, change its URL there. Home Assistant serves the installed module from this address after each update.
+
+Add **Remko time program** to the dashboard and select the schedule sensor. For the WKF 120 Duo, select **HK1 · Zeitprogramm A**, **B**, or **C**. Use one card per schedule. A manual card uses the same entity selected on the REMKO device page.
+
+```yaml
+type: custom:remko-timeprogram-card
+entity: sensor.remko_warmepumpe_hk1_zeitprogramm_a
+```
+
+HK1 edits use 15-minute slots. The card waits for the current schedule before editing and displays a confirmation when REMKO returns the saved program. The `remko_mqtt.update_timeprogram` action can also update specific weekdays of an HK1 program. The other weekdays retain their current slots. An empty `timeslots` list clears the specified day.
 
 
 ## Heating and cooling curves for the WKF 120 Duo
@@ -106,7 +117,7 @@ For the WKF 120 Duo, the **Thermal power (3 h average)** sensor reports the time
 
 ## Additional WKF 120 Duo readings
 
-The Duo register catalogue includes read-only HK1 settings and schedules, I/O and outdoor-unit diagnostics, native REMKO performance and averaged-power readings, and additional energy and status data. The HK1 A/B/C schedules are separate from the existing unmixed-circuit schedules. The sensor attributes include the REMKO register number (`remko_code`) and, where applicable, the decoded schedule or active message codes.
+The Duo register catalogue includes HK1 settings and editable schedules, I/O and outdoor-unit diagnostics, native REMKO performance and averaged-power readings, and additional energy and status data. The HK1 A/B/C schedules are separate from the existing unmixed-circuit schedules. The sensor attributes include the REMKO register number (`remko_code`) and, where applicable, the decoded schedule or active message codes.
 
 The main readings are enabled by default. To request an optional reading, open **Settings → Devices & services → Entities**, filter for Remko MQTT and disabled entities, and enable the desired sensor. Values depend on the registers the controller returns. For example, an S15.2 return probe reporting the 300 °C placeholder appears as unavailable. REMKO's native COP is displayed separately from the rolling performance factors.
 

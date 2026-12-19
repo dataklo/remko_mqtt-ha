@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, time
 import re
 
-from .timeprogram_converter import RemkoTimeProgramConverter
+from .timeprogram_converter import HK1_WIRE_WEEKDAYS, RemkoTimeProgramConverter
 
 
 @dataclass(frozen=True)
@@ -449,7 +449,9 @@ def decode_duo_reading(
     if fmt.kind == "identifier":
         return value.upper()
     if fmt.kind == "timeprogram":
-        return RemkoTimeProgramConverter.hex_to_timeprogram(value)
+        return RemkoTimeProgramConverter.hex_to_timeprogram(
+            value, weekdays=HK1_WIRE_WEEKDAYS
+        )
     if fmt.kind == "messages":
         return tuple(
             code

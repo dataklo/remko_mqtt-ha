@@ -1,12 +1,12 @@
 update_timeprogram:
   name: Update time program
-  description: Aktualisiere das Heizungs-Zeitprogramm (Remko Wärmepumpe)
+  description: Aktualisiert ein Zeitprogramm der REMKO-Wärmepumpe. Bei HK1 werden die angegebenen Tage übernommen und von der Anlage bestätigt.
   fields:
     entity_id:
       name: Entity ID
       description: Die Entity ID des Zeitprogramm Sensors
       required: true
-      example: "sensor.remko_mqtt_timeprogram_dhw_a"
+      example: "sensor.remko_warmepumpe_hk1_zeitprogramm_a"
       selector:
         entity:
           domain: sensor
@@ -14,8 +14,10 @@ update_timeprogram:
             - integration: remko_mqtt
     timeprogram:
       name: Time program
-      description: Das Zeitprogramm als Dictionary
+      description: Wochentage mit ihren Zeitabschnitten in 15-Minuten-Schritten.
       required: true
+      selector:
+        object: {}
       example:
         mon:
           timeslots:
