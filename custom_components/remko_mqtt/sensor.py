@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfPower, UnitOfTemperature, UnitOfTime
+from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
@@ -22,6 +22,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import CONF_ID, CONF_NAME, CONF_VER, DOMAIN
+from .duo_readings import DUO_READINGS, DuoReading, duo_reading_key
 from .efficiency import EFFICIENCY_WINDOWS
 from .heatpump import HeatPump
 from .remko_regs import (
@@ -112,6 +113,11 @@ async def async_setup_entry(
             HeatPumpCompressorRuntimeSensor(heatpump, config_entry, pump_number)
             for pump_number in RUNTIME_REGISTERS
         )
+        entities.extend(
+            HeatPumpDuoReadingSensor(heatpump, config_entry, code, reading)
+            for code, reading in DUO_READINGS.items()
+            if reading.entity_type == "duo_reading"
+        )
 
     for reg_name, reg_data in registers.items():
         reg_type = reg_data[FIELD_REGTYPE]
@@ -149,6 +155,76 @@ async def async_setup_entry(
         )
 
     async_add_entities(entities)
+
+
+class HeatPumpDuoReadingSensor(SensorEntity):
+    """Expose optional WKF 120 Duo registers as read-only measurements."""
+
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_available = False
+
+    def __init__(
+        self, heatpump: HeatPump, config_entry: ConfigEntry, code: str, reading: DuoReading
+    ) -> None:
+        self._heatpump = heatpump
+        self._code = code
+        self._reported_value = None
+        self._attr_unique_id = f"{heatpump.id}_{duo_reading_key(code)}"
+        self._attr_name = (reading.english, reading.german)[heatpump.langid]
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, heatpump.id)},
+            name=config_entry.data.get(CONF_NAME, "Remko Wärmepumpe"),
+            manufacturer="Remko",
+            model=config_entry.data.get(CONF_VER, "WKF"),
+            entry_type=DeviceEntryType.SERVICE,
+        )
+        self._attr_entity_registry_enabled_default = reading.enabled
+        if not reading.enabled:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        self._attr_extra_state_attributes = {"remko_code": code}
+
+        fmt = reading.format
+        self._attr_native_unit_of_measurement = fmt.unit
+        self._attr_device_class = _UNIT_TO_DEVICE_CLASS.get(fmt.unit)
+        if fmt.unit == "kW":
+            self._attr_device_class = SensorDeviceClass.POWER
+        elif fmt.unit == "K":
+            self._attr_device_class = getattr(SensorDeviceClass, "TEMPERATURE_DELTA", None)
+        elif fmt.kind == "date":
+            self._attr_device_class = SensorDeviceClass.DATE
+
+        if fmt.kind == "energy_total":
+            self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+        elif fmt.kind == "number" and fmt.unit:
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+
+    async def async_added_to_hass(self) -> None:
+        """Publish the latest reply and listen for subsequent register changes."""
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                f"{DOMAIN}_{self._heatpump.id}_msg_rec_event", self._handle_reading
+            )
+        )
+        self._handle_reading(None)
+
+    @callback
+    def _handle_reading(self, _event) -> None:
+        value = self._heatpump.get_value(self._code)
+        if value == self._reported_value:
+            return
+        self._reported_value = value
+        attributes = {"remko_code": self._code}
+        self._attr_available = value not in (None, "unknown")
+        if isinstance(value, dict):
+            attributes["timeprogram"] = value
+            value = "loaded"
+        elif isinstance(value, tuple):
+            attributes["message_codes"] = list(value)
+            value = len(value)
+        self._attr_native_value = value if self._attr_available else None
+        self._attr_extra_state_attributes = attributes
+        self.async_write_ha_state()
 
 
 class HeatPumpSensor(SensorEntity):

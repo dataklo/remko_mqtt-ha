@@ -104,6 +104,12 @@ With an external meter selected, the existing **Arbeitszahl (60/120/180 min)** e
 
 For the WKF 120 Duo, the **Thermal power (3 h average)** sensor reports the time-weighted average of REMKO thermal power in watts. It includes intervals with a reported value of 0 W, such as a compressor stop. After a restart, the integration uses the last three hours of recorded thermal-power readings and continues with live MQTT. A complete window is required. An unavailable source or Recorder gap longer than five minutes limits the history used. Add it to a dashboard tile or a history graph to follow how average heat output changes.
 
+## Additional WKF 120 Duo readings
+
+The Duo register catalogue includes read-only HK1 settings and schedules, I/O and outdoor-unit diagnostics, native REMKO performance and averaged-power readings, and additional energy and status data. The HK1 A/B/C schedules are separate from the existing unmixed-circuit schedules. The sensor attributes include the REMKO register number (`remko_code`) and, where applicable, the decoded schedule or active message codes.
+
+The main readings are enabled by default. To request an optional reading, open **Settings → Devices & services → Entities**, filter for Remko MQTT and disabled entities, and enable the desired sensor. Values depend on the registers the controller returns. For example, an S15.2 return probe reporting the 300 °C placeholder appears as unavailable. REMKO's native COP is displayed separately from the rolling performance factors.
+
 # Configuration
 This integration can be configured through the Home Assistant UI. From the Devices & Services page click 'Add Integration' and search for 'Remko MQTT Integration (dataklo)'. Select **WKF 120 Duo** for that model. It uses the WKF register map.
 

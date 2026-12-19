@@ -30,6 +30,7 @@ from .curve import (
     TemperatureCurve,
     curve_point_key,
 )
+from .duo_readings import DUO_READINGS, decode_duo_reading, duo_reading_key
 from .efficiency import (
     EFFICIENCY_WINDOWS,
     EfficiencyHistory,
@@ -182,7 +183,11 @@ class HeatPump:
 
         setting_registers = {}
         derived_registers = {}
+        duo_registers = {}
         if self._model == WKF_120_DUO:
+            duo_registers = {
+                f"{self._id}_{duo_reading_key(code)}": code for code in DUO_READINGS
+            }
             setting_registers = {
                 f"{self._id}_{name}": self._remko_reg[name][FIELD_REGID]
                 for name in _HC1_SETTING_NAMES
@@ -215,6 +220,9 @@ class HeatPump:
                 continue
             if (dependencies := derived_registers.get(entry.unique_id)) is not None:
                 active_regs.update(map(int, dependencies))
+                continue
+            if (duo_id := duo_registers.get(entry.unique_id)) is not None:
+                active_regs.add(int(duo_id))
                 continue
             state_obj = hass.states.get(entry.entity_id)
             if state_obj and (remko_code := state_obj.attributes.get("remko_code")) is not None:
@@ -308,6 +316,9 @@ class HeatPump:
     def _update_hpstate(self, reg_id: str, value: str) -> None:
         """Update heat pump state with converted register value."""
         _LOGGER.debug("[%s] Register %s: %s", self._id, reg_id, value)
+        if self._model == WKF_120_DUO and reg_id in DUO_READINGS:
+            self._hpstate[reg_id] = decode_duo_reading(reg_id, value, self._langid)
+            return
         reg_name = self._reg_name[reg_id]
         register = self._remko_reg[reg_name]
         reg_type = register[FIELD_REGTYPE]
@@ -561,6 +572,8 @@ class HeatPump:
 
         reg_id = self._remko_reg[reg_name][0]
         reg_type = self._remko_reg[reg_name][1]
+        if self._model == WKF_120_DUO and reg_id in DUO_READINGS:
+            raise HomeAssistantError("This REMKO register is read-only.")
         if reg_id not in self._reg_name:
             _LOGGER.error("Unknown register: %s", reg_id)
             return

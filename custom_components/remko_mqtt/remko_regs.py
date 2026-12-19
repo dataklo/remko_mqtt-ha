@@ -1,10 +1,11 @@
 """Model selection and shared translations for REMKO MQTT registers."""
 
+from .duo_readings import DUO_READINGS, duo_reading_key
 from .registers_wkf import WKF_REGISTERS
 from .registers_wkf_120_duo import (
     WKF_120_DUO_MODE_VALUES,
     WKF_120_DUO_REGISTERS,
-    WKF_120_DUO_SENSOR_NAMES,
+    WKF_120_DUO_SENSOR_NAMES as _WKF_120_DUO_SENSOR_NAMES,
 )
 
 WKF = "wkf"
@@ -33,8 +34,19 @@ def _wsp_registers() -> dict:
 
 _REGISTERS_BY_MODEL = {
     WKF: WKF_REGISTERS,
-    WKF_120_DUO: WKF_120_DUO_REGISTERS,
+    WKF_120_DUO: WKF_120_DUO_REGISTERS
+    | {
+        duo_reading_key(code): (
+            code, reading.entity_type, reading.format.unit, "", "", "", reading.enabled
+        )
+        for code, reading in DUO_READINGS.items()
+    },
     WSP: _wsp_registers(),
+}
+
+WKF_120_DUO_SENSOR_NAMES = _WKF_120_DUO_SENSOR_NAMES | {
+    duo_reading_key(code): (reading.english, reading.german)
+    for code, reading in DUO_READINGS.items()
 }
 
 

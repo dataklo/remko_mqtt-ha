@@ -11,6 +11,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_ID, CONF_NAME, CONF_VER, DOMAIN
+from .duo_readings import DUO_READINGS
 from .heatpump import HeatPump
 from .remko_regs import (
     FIELD_ACTIVE,
@@ -193,7 +194,10 @@ class HeatPumpBinarySensor(BinarySensorEntity):
 
 
     def _decode_state(self, value: str) -> bool | None:
-        """Keep PV usage unknown until REMKO reports on or off."""
-        if self._reg_name == "pv_power_use" and value not in ("00", "01"):
+        """Keep Duo diagnostics and PV usage unknown until a valid reply."""
+        if (
+            self._reg_name == "pv_power_use"
+            or (self._heatpump.model == WKF_120_DUO and self._reg_id in DUO_READINGS)
+        ) and value not in ("00", "01"):
             return None
         return value == _BINARY_STATE_ON
