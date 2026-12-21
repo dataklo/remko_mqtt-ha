@@ -270,7 +270,7 @@ class HeatPumpSensor(SensorEntity):
 
         # State
         self._state = None
-        self._previous_timeprogram = None
+        self._reported_timeprogram = None
 
         # Active flag
         self._active = active
@@ -362,19 +362,18 @@ class HeatPumpSensor(SensorEntity):
             _LOGGER.debug("Could not retrieve data for %s", self._reg_name)
             return
 
-        # For timeprogram, set state to "loaded" instead of the dict
         if self._reg_type == "timeprogram":
-            if isinstance(value, dict):
-                new_state = "loaded"
-            else:
+            if not isinstance(value, dict) or value == self._reported_timeprogram:
                 return
-        else:
-            new_state = value
-
-        if self._state != new_state:
-            self._state = new_state
+            self._reported_timeprogram = value
+            self._state = "loaded"
             self.async_write_ha_state()
-            _LOGGER.debug("State updated: %s -> %s", self._reg_name, new_state)
+            return
+
+        if self._state != value:
+            self._state = value
+            self.async_write_ha_state()
+            _LOGGER.debug("State updated: %s -> %s", self._reg_name, value)
 
     async def _process_timeprogram_event(self, event) -> None:
         """Handle timeprogram update event from service call."""
@@ -398,14 +397,14 @@ class HeatPumpSensor(SensorEntity):
             )
             return
 
-        # Save locally
-        self._previous_timeprogram = timeprogram
-
         # Convert to device format
         try:
             timeprogram_hex = RemkoTimeProgramConverter.timeprogram_to_hex(timeprogram)
         except Exception:
             _LOGGER.exception("Failed converting timeprogram for %s", self.entity_id)
+            return
+
+        if timeprogram_hex is None:
             return
 
         # Send to heat pump

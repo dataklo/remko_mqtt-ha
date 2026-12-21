@@ -48,6 +48,8 @@ entity: sensor.remko_warmepumpe_hk1_zeitprogramm_a
 
 HK1 edits use 15-minute slots. The card waits for the current schedule before editing and displays a confirmation when REMKO returns the saved program. The `remko_mqtt.update_timeprogram` action can also update specific weekdays of an HK1 program. The other weekdays retain their current slots. An empty `timeslots` list clears the specified day.
 
+Use 15-minute boundaries for heating and DHW time programs. A full day is displayed as `00:00` to `24:00`. The `remko_mqtt.update_timeprogram` action also accepts `00:00` as a midnight stop for existing automations. Use `24:00` only as a stop time.
+
 
 ## Heating and cooling curves for the WKF 120 Duo
 

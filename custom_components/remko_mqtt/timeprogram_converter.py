@@ -81,54 +81,10 @@ class RemkoTimeProgramConverter:
             return None
 
         try:
-            hex_string = ""
-
-            for weekday in REMKO_WEEKDAYS:
-                bit_string = ["0"] * 96
-
-                timeslots = timeprogram.get(weekday, {}).get("timeslots", [])
-
-                for ts in timeslots:
-                    if ts.get("on", False):
-                        start_slot = RemkoTimeProgramConverter._time_to_slot(
-                            ts.get("start", "00:00")
-                        )
-                        stop_slot = RemkoTimeProgramConverter._time_to_slot(
-                            ts.get("stop", "00:00")
-                        )
-
-                        if stop_slot == 0:
-                            stop_slot = 96
-
-                        for i in range(start_slot, stop_slot):
-                            if i < 96:
-                                bit_string[i] = "1"
-
-                bit_str = "".join(bit_string)
-
-                # Reverse the bit string (right to left reading)
-                bit_str_reversed = bit_str[::-1]
-
-                day_hex = ""
-                for hour_idx in range(24):
-                    bits_for_hour = bit_str_reversed[hour_idx * 4 : (hour_idx + 1) * 4]
-                    # Reverse bits within each nibble
-                    bits_for_hour_reversed = bits_for_hour[::-1]
-                    hex_nibble = format(int(bits_for_hour_reversed, 2), "X")
-                    day_hex += hex_nibble
-
-                hex_string += day_hex
-
+            return RemkoTimeProgramConverter._encode_days(timeprogram, REMKO_WEEKDAYS)
         except (ValueError, KeyError, TypeError, AttributeError) as err:
             _LOGGER.error("Error converting time program to hex: %s", err)
             return None
-
-        if len(hex_string) == 168:
-            _LOGGER.debug("Time program to Hex: %s", hex_string)
-            return hex_string
-
-        _LOGGER.error("Invalid hex length: %s", len(hex_string))
-        return None
 
     @staticmethod
     def encode_hk1_changes(current: dict, changes: dict) -> str:
@@ -147,28 +103,37 @@ class RemkoTimeProgramConverter:
                     raise ValueError(f"{day}: each time slot must specify on or off.")
                 start = slot.get("start")
                 stop = slot.get("stop")
-                if stop == "24:00":
-                    stop = "00:00"
+                if stop == "00:00":
+                    stop = "24:00"
                 if not (
                     isinstance(start, str)
                     and _QUARTER_HOUR.fullmatch(start)
                     and isinstance(stop, str)
-                    and _QUARTER_HOUR.fullmatch(stop)
-                    and (stop == "00:00" or stop > start)
+                    and (stop == "24:00" or _QUARTER_HOUR.fullmatch(stop))
+                    and stop > start
                 ):
                     raise ValueError(f"{day}: use ordered times in 15-minute increments.")
                 timeslots.append({"start": start, "stop": stop, "on": slot["on"]})
             updated[day] = {"timeslots": timeslots}
 
+        return RemkoTimeProgramConverter._encode_days(updated, HK1_WIRE_WEEKDAYS)
+
+    @staticmethod
+    def _encode_days(timeprogram: dict, weekdays) -> str:
+        """Encode each day with its first quarter-hour in the lowest bit."""
         blocks = []
-        for day in HK1_WIRE_WEEKDAYS:
+        for day in weekdays:
             bits = 0
-            for slot in updated[day]["timeslots"]:
-                if not slot["on"]:
+            for slot in timeprogram.get(day, {}).get("timeslots", []):
+                if not slot.get("on", False):
                     continue
-                start = RemkoTimeProgramConverter._time_to_slot(slot["start"])
-                stop = RemkoTimeProgramConverter._time_to_slot(slot["stop"]) or SLOTS_PER_DAY
-                # The first quarter-hour is the lowest bit of the 96-bit day.
+                start = RemkoTimeProgramConverter._time_to_slot(slot.get("start", "00:00"))
+                stop = (
+                    RemkoTimeProgramConverter._time_to_slot(slot.get("stop", "00:00"))
+                    or SLOTS_PER_DAY
+                )
+                if start >= stop:
+                    raise ValueError(f"{day}: stop time must follow the start time.")
                 bits |= ((1 << (stop - start)) - 1) << start
             blocks.append(f"{bits:024X}")
         return "".join(blocks)
@@ -204,27 +169,19 @@ class RemkoTimeProgramConverter:
 
     @staticmethod
     def _slot_to_time(slot: int) -> str:
-        """Convert a 15-minute slot index (0..95) into 'HH:MM' format."""
-        hours = slot // 4
-        minutes = (slot % 4) * 15
-
-        if hours >= 24:
-            hours = 0
-
-        return f"{hours:02d}:{minutes:02d}"
+        """Format a slot boundary, including 24:00 at the end of the day."""
+        hours, quarters = divmod(slot, SLOTS_PER_HOUR)
+        return f"{hours:02d}:{quarters * 15:02d}"
 
     @staticmethod
     def _time_to_slot(time_str: str) -> int:
-        """Convert 'HH:MM' string to 15-minute slot index."""
-        try:
-            parts = time_str.split(":")
-            hours = int(parts[0])
-            minutes = int(parts[1])
-
-            slot = hours * 4 + minutes // 15
-            return min(slot, SLOTS_PER_DAY - 1)
-        except (ValueError, IndexError, AttributeError):
-            return 0
+        """Parse a quarter-hour boundary from 00:00 through 24:00."""
+        if time_str == "24:00":
+            return SLOTS_PER_DAY
+        hours, minutes = map(int, time_str.split(":"))
+        if not 0 <= hours < 24 or minutes not in (0, 15, 30, 45):
+            raise ValueError(f"Invalid quarter-hour boundary: {time_str}")
+        return hours * SLOTS_PER_HOUR + minutes // 15
 
     @staticmethod
     def _create_empty_timeprogram() -> dict:
