@@ -18,6 +18,7 @@ from .remko_regs import (
     FIELD_ACTIVE,
     FIELD_REGID,
     FIELD_REGTYPE,
+    WKF_120_DUO,
     get_remko_regs,
     remko_reg_translation,
 )
@@ -166,6 +167,11 @@ class HeatPumpSelect(SelectEntity):
         # Options and state
         self._attr_options = options
         self._attr_current_option: str | None = None
+        self._duo_room_mode = reg_name == "main_mode" and heatpump.model == WKF_120_DUO
+        self._active_mode_register: str | None = None
+        if self._duo_room_mode:
+            self._attr_available = False
+            self._attr_options = []
         self._circuit_mode = reg_name in _CIRCUIT_MODE_LABELS
         if self._circuit_mode:
             self._attr_entity_category = EntityCategory.CONFIG
@@ -191,7 +197,7 @@ class HeatPumpSelect(SelectEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the register and the chart's labels for circuit modes."""
-        attrs: dict[str, Any] = {"remko_code": self._reg_id}
+        attrs: dict[str, Any] = {"remko_code": self._active_mode_register or self._reg_id}
         if self._circuit_mode:
             lang = self._heatpump.langid
             attrs["option_labels"] = {
@@ -211,11 +217,17 @@ class HeatPumpSelect(SelectEntity):
         mqtt_event = f"{self._heatpump.domain}_{self._heatpump.id}_msg_rec_event"
         listener = self.hass.bus.async_listen(mqtt_event, _handle_mqtt_event)
         self.async_on_remove(listener)
+        if self._duo_room_mode:
+            self._update_duo_room_mode()
         _LOGGER.debug("MQTT event listener registered for %s", self.entity_id)
 
     async def _async_update_from_event(self, event) -> None:
         """Handle MQTT event and update state if changed."""
         _LOGGER.debug("MQTT event received for %s", self._reg_name)
+
+        if self._duo_room_mode:
+            self._update_duo_room_mode()
+            return
 
         value = self._heatpump.get_value(self._reg_id)
 
@@ -230,9 +242,28 @@ class HeatPumpSelect(SelectEntity):
             self.async_write_ha_state()
             _LOGGER.debug("State updated: %s -> %s", self._reg_name, value)
 
+    def _update_duo_room_mode(self) -> None:
+        """Publish the state and choices of the register currently in use."""
+        register = self._heatpump.duo_room_mode_register
+        options = list(self._heatpump.duo_room_mode_options)
+        reported_mode = self._heatpump.get_value(register) if register else None
+        option = reported_mode if reported_mode in options else None
+        if (register, options, option) != (
+            self._active_mode_register, self._attr_options, self._attr_current_option
+        ):
+            self._active_mode_register = register
+            self._attr_options = options
+            self._attr_current_option = option
+            self._attr_available = option is not None
+            self.async_write_ha_state()
+
     async def async_select_option(self, option: str) -> None:
         """Select a new option and write it to the device via MQTT."""
         _LOGGER.debug("Selecting option for %s: %s", self._reg_name, option)
+
+        if self._duo_room_mode:
+            await self._heatpump.async_set_duo_room_mode(option)
+            return
 
         # Get index of selected option
         try:

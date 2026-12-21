@@ -1,5 +1,10 @@
 """REMKO WKF 120 Duo register definitions."""
 
+# Smart-Control selects the room climate register using the cooling flag.
+WKF_120_DUO_ROOM_MODE_FLAG = "5763"
+WKF_120_DUO_ROOM_MODE_BY_FLAG = {0: "1951", 1: "1088"}
+WKF_120_DUO_ROOM_MODE_MAX = {"1951": 3, "1088": 4}
+
 # Entity key: (register ID, type, unit, minimum, maximum, factor, enabled by default)
 WKF_120_DUO_REGISTERS = {
     "heatpump": ("1003", "sensor_mode", "", "", "", "", False),
@@ -40,6 +45,10 @@ WKF_120_DUO_REGISTERS = {
     "timeprogram_hc_c": ("1942", "timeprogram", "", "", "", "", False),
     "temp_adjust": ("1946", "sensor_temp_inp", "ºC", -10.0, 10.0, "", True),
     "main_mode": ("1951", "select_input", "", "", "", "", True),
+    "main_mode_with_cooling": ("1088", "room_mode_source", "", "", "", "", False),
+    "main_mode_cooling_flag": (
+        WKF_120_DUO_ROOM_MODE_FLAG, "room_mode_source", "", "", "", "", False,
+    ),
     "system_separation": ("1967", "sensor_mode", "", "", "", "", False),
     "heating_circ_mode": ("1972", "switch", "", "", "", "", False),
     "hc1_heating_control_mode": ("1973", "select_input", "", 0, 1, "", True),

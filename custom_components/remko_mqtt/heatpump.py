@@ -38,6 +38,11 @@ from .efficiency import (
     external_power_sensor,
 )
 from .recorder_history import async_restore_recorded_history
+from .registers_wkf_120_duo import (
+    WKF_120_DUO_ROOM_MODE_BY_FLAG,
+    WKF_120_DUO_ROOM_MODE_FLAG,
+    WKF_120_DUO_ROOM_MODE_MAX,
+)
 from .remko_regs import (
     FIELD_FACTOR,
     FIELD_MAXVALUE,
@@ -76,6 +81,7 @@ _HC1_SETTING_NAMES = _HC1_MODE_NAMES | {
     "hc1_room_temperature_influence",
 }
 _HC1_MODE_VALUES = {0: "curve", 1: "fixed"}
+_DUO_ROOM_MODE_REGISTERS = (*WKF_120_DUO_ROOM_MODE_MAX, WKF_120_DUO_ROOM_MODE_FLAG)
 
 
 class HeatPump:
@@ -167,6 +173,25 @@ class HeatPump:
         """Return whether this model confirms writes for this HK1 setting."""
         return self._model == WKF_120_DUO and reg_name in _HC1_SETTING_NAMES
 
+    @property
+    def duo_room_mode_register(self) -> str | None:
+        """Return the live room climate register selected by Smart-Control."""
+        if self._model != WKF_120_DUO:
+            return None
+        flag = self._hpstate.get(WKF_120_DUO_ROOM_MODE_FLAG)
+        return WKF_120_DUO_ROOM_MODE_BY_FLAG.get(flag)
+
+    @property
+    def duo_room_mode_options(self) -> dict[str, int]:
+        """Return the mode labels and values supported by the selected register."""
+        register = self.duo_room_mode_register
+        if register is None:
+            return {}
+        return {
+            remko_reg_translation[f"mode{code}"][self._langid]: code
+            for code in range(1, WKF_120_DUO_ROOM_MODE_MAX[register] + 1)
+        }
+
     # --- Internal & Public Methods ---
 
     def _build_reverse_lookup(self) -> None:
@@ -211,6 +236,7 @@ class HeatPump:
             derived_registers[f"{self._id}_{THERMAL_POWER_ENTITY_KEY}"] = (
                 THERMAL_POWER_REGISTER,
             )
+            derived_registers[f"{self._id}_main_mode"] = _DUO_ROOM_MODE_REGISTERS
 
         entries = er.async_entries_for_config_entry(ent_reg, self._entry.entry_id)
         for entry in entries:
@@ -297,6 +323,11 @@ class HeatPump:
                     continue
                 if retained and register_id in HK1_TIMEPROGRAM_REGISTERS:
                     continue
+                if (
+                    retained and self._model == WKF_120_DUO
+                    and register_id in _DUO_ROOM_MODE_REGISTERS
+                ):
+                    continue
                 try:
                     self._update_hpstate(register_id, value)
                 except (IndexError, KeyError, TypeError, ValueError) as err:
@@ -327,6 +358,15 @@ class HeatPump:
     def _update_hpstate(self, reg_id: str, value: str) -> None:
         """Update heat pump state with converted register value."""
         _LOGGER.debug("[%s] Register %s: %s", self._id, reg_id, value)
+        if self._model == WKF_120_DUO and reg_id in _DUO_ROOM_MODE_REGISTERS:
+            raw = int(value, 16) if value != "" else None
+            if reg_id == WKF_120_DUO_ROOM_MODE_FLAG:
+                self._hpstate[reg_id] = raw if raw in WKF_120_DUO_ROOM_MODE_BY_FLAG else None
+            elif raw is not None and 1 <= raw <= WKF_120_DUO_ROOM_MODE_MAX[reg_id]:
+                self._hpstate[reg_id] = remko_reg_translation[f"mode{raw}"][self._langid]
+            else:
+                self._hpstate[reg_id] = None
+            return
         if self._model == WKF_120_DUO and reg_id in DUO_READINGS:
             self._hpstate[reg_id] = decode_duo_reading(reg_id, value, self._langid)
             return
@@ -549,6 +589,26 @@ class HeatPump:
 
             payload = self._build_mqtt_payload(reg_id, reg_type, reg_name, value)
             await self._async_publish_confirmed(reg_id, payload, expected)
+
+    async def async_set_duo_room_mode(self, option: str) -> None:
+        """Set the WKF 120 Duo operating request and await the active register."""
+        async with self._register_locks.setdefault("main_mode", asyncio.Lock()):
+            reg_id = self.duo_room_mode_register
+            options = self.duo_room_mode_options
+            current = self.get_value(reg_id) if reg_id else None
+            if reg_id is None or current not in options:
+                raise HomeAssistantError("Wait for the current REMKO room climate mode.")
+            if option not in options:
+                raise HomeAssistantError("The REMKO controller does not offer this mode.")
+            if current == option:
+                return
+
+            payload = json.dumps({"values": {reg_id: f"{options[option]:02X}"}})
+            await self._async_publish_confirmed(
+                reg_id, payload, option, invalidate_on_failure=False
+            )
+            if reg_id != self.duo_room_mode_register:
+                raise HomeAssistantError("The REMKO room climate mode register changed. Try again.")
 
     async def async_set_hc1_timeprogram(self, reg_id: str, changes: dict) -> None:
         """Update selected days of a mixed-circuit schedule and await its reply."""
